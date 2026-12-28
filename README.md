@@ -4,14 +4,9 @@ PlugHelm 是用 Rust 编写的轻量插件管理器，支持 Windows 和 Linux�
 
 [管理器](manager/src/main.rs) 负责发现、启停、消息分发和配置提交。它可以零插件运行，默认没有界面。直接运行 `plughelm` 列出插件后退出，使用 `plughelm serve` 启动管理会话。
 
-## 可选的 Windows 插件
+## 仓库分工
 
-| 可选插件 | 功能 |
-| --- | --- |
-| [TrayGroups](plugins/tray/README.md)（`tray`） | 托盘图标分组与恢复 |
-| [capture](plugins/capture/README.md) | 定时多屏合并 PNG |
-| [wallpaper](plugins/wallpaper/README.md) | 按显示器 ID 或分辨率预演和应用本地壁纸 |
-| [sshfs](plugins/sshfs/README.md) | 监测及恢复已保存的 SSHFS-Win 密钥映射 |
+本仓库维护管理器、[公开协议](docs/protocol.md)、可选的 [Rust 通信库](libs/peer/README.md) 和通用测试。业务插件及其界面、资源、测试统一在 [TrayGroups](https://github.com/crli-idea/TrayGroups) 开发。两边独立构建和发布，运行时只通过公开协议交互。
 
 ## 独立构建
 
@@ -46,13 +41,13 @@ cargo build --manifest-path manager/Cargo.toml --target-dir target/linux --relea
 {"id":3,"op":"exit"}
 ```
 
-项目仅由三部分组成：
+跨仓库职责：
 
 | 部分 | 负责什么 | 不能做什么 |
 | --- | --- | --- |
 | Rust 插件管理器 | 发现插件，管理生命周期与状态，分发消息，统一提交配置 | 提供任何业务功能、窗口或业务默认值 |
 | 通用功能封装 | 为插件提供可选、可独立使用的工具库 | 变成宿主服务、强制 SDK 或共享业务状态 |
-| 插件扩展 | 实现全部用户功能，管理自身资源、业务规则和界面 | 直接修改共享配置、引用宿主内部实现或控制其他插件进程 |
+| 插件扩展（TrayGroups） | 实现全部用户功能，管理自身资源、业务规则和界面 | 直接修改共享配置、引用宿主内部实现或控制其他插件进程 |
 
 **判断归属的方法**：移除全部插件后，程序只能管理一个空的插件集合。此时仍能看到托盘、设置页，或仍在执行截图、恢复、检查更新等任务，就说明职责放错了。
 
