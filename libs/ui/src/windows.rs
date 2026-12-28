@@ -13,6 +13,7 @@ use windows_sys::{
 };
 pub mod form;
 pub mod menu;
+pub mod widgets;
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }

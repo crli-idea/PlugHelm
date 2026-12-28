@@ -13,6 +13,9 @@ impl Fields {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| if v.is_null() { String::new() } else { v.to_string() });
+            if matches!(f.kind.as_str(), "directory" | "file") {
+                win.button(base + 128 + i as u16, "…");
+            }
             win.label(id, &format!("{} {}", f.label, f.unit.as_deref().unwrap_or("")));
             unsafe {
                 match f.kind.as_str() {
@@ -42,11 +45,15 @@ impl Fields {
             let id = self.base + 2 * i as u16;
             let top = y + 34 * i as i32;
             win.place(id, x, top + 3, 122, 24);
+            let browse = matches!(f.kind.as_str(), "directory" | "file");
+            if browse {
+                win.place(self.base + 128 + i as u16, x + width - 34, top, 34, 25)
+            }
             win.place(
                 id + 1,
                 x + 125,
                 top,
-                width - 125,
+                width - 125 - if browse { 38 } else { 0 },
                 if f.kind == "select" { 180 } else { 25 },
             );
         }
@@ -64,7 +71,26 @@ impl Fields {
         }
         Ok(patch)
     }
+    pub fn browse(&self, win: &Window, id: u16) {
+        let Some(n) = id.checked_sub(self.base + 128) else {
+            return;
+        };
+        if let Some(f) = self.schema.fields.get(n as usize)
+            && matches!(f.kind.as_str(), "file" | "directory")
+            && let Some(path) = widgets::pick(win.hwnd, f.kind == "directory")
+        {
+            text(win.get(self.base + 2 * n + 1), &path);
+        }
+    }
     pub fn remove(self, win: &Window) {
+        for i in 0..self.schema.fields.len() as u16 {
+            let h = win.get(self.base + 128 + i);
+            if !h.is_null() {
+                unsafe {
+                    DestroyWindow(h);
+                }
+            }
+        }
         for id in self.base..self.base + self.schema.fields.len() as u16 * 2 {
             unsafe {
                 DestroyWindow(win.get(id));
