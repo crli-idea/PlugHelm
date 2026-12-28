@@ -19,7 +19,7 @@
 id: example
 name: Example
 version: 1.0.0
-protocol: 1
+protocol: 2
 mode: demand
 platforms: [windows]
 entry: peer.exe
@@ -30,7 +30,7 @@ defaults:
 validate: true
 ```
 
-用 `serve` 打开会话，逐行发送，每次等待对应 id 的回执。示例假设新目录且进程实现协议 v1。失败时先通过 status 或 config 读取修订，不要盲目重试。
+用 `serve` 打开会话，逐行发送，每次等待对应 id 的回执。示例假设新目录且进程实现协议 v2。失败时先通过 status 或 config 读取修订，不要盲目重试。
 
 ```json
 {"id":1,"op":"refresh"}
