@@ -1,5 +1,13 @@
-use crate::{Result, discovery::Manifest};
+use crate::{
+    Result,
+    discovery::Manifest,
+    router::{Call, Router},
+};
 use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use std::{
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
@@ -7,8 +15,13 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
     time::{Duration, Instant, timeout},
+};
+use tokio::{
+    sync::mpsc,
+    task::{JoinHandle, JoinSet},
+    time::timeout_at,
 };
 
 pub const LIMIT: usize = 65536;
@@ -32,15 +45,16 @@ pub async fn frame(reader: &mut (impl AsyncBufRead + Unpin), buf: &mut Vec<u8>) 
 
 pub struct Process {
     child: Child,
-    stdout: BufReader<ChildStdout>,
-    partial: Vec<u8>,
+    replies: mpsc::Receiver<Result<Value>>,
+    output: mpsc::Sender<Value>,
+    pump: JoinHandle<()>,
     pub instance: String,
     seq: u64,
     pub broken: bool,
 }
 
 impl Process {
-    pub fn spawn(m: &Manifest) -> Result<Self> {
+    pub fn spawn(m: &Manifest, root: &Path, router: Rc<Router>) -> Result<Self> {
         static SEQ: AtomicU64 = AtomicU64::new(1);
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -61,41 +75,55 @@ impl Process {
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| "spawn")?;
-        let stdout = BufReader::new(child.stdout.take().ok_or("pipe")?);
+        let pipe = Pipe {
+            stdout: BufReader::new(child.stdout.take().ok_or("pipe")?),
+            stdin: child.stdin.take(),
+            instance: instance.clone(),
+            manifest: m.clone(),
+            root: root.into(),
+            router,
+        };
+        let (output, rx) = mpsc::channel(10);
+        let (tx, replies) = mpsc::channel(8);
+        let pump = tokio::task::spawn_local(async move {
+            if let Err(e) = pipe.run(rx, &tx).await {
+                let _ = tx.send(Err(e)).await;
+            }
+        });
         Ok(Self {
             child,
-            stdout,
+            output,
+            replies,
+            pump,
             instance,
             seq: 0,
             broken: false,
-            partial: Vec::new(),
         })
     }
 
     pub fn exited(&mut self) -> bool {
+        if self.pump.is_finished() {
+            let _ = self.child.start_kill();
+        }
         !matches!(self.child.try_wait(), Ok(None))
     }
 
     pub async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.request(method, params, Instant::now() + WAIT).await
+    }
+    pub async fn request(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
+        let remaining = deadline.saturating_duration_since(Instant::now()).as_millis();
+        if remaining == 0 {
+            return Err("timeout".into());
+        }
         self.seq += 1;
-        let request = json!({"instance":self.instance,"id":self.seq,"method":method,"params":params,"timeout_ms":WAIT.as_millis()});
-        let mut buf = request.to_string().into_bytes();
-        buf.push(b'\n');
-        if buf.len() > LIMIT {
+        let request =
+            json!({"instance":self.instance,"id":self.seq,"method":method,"params":params,"timeout_ms":remaining});
+        if request.to_string().len() >= LIMIT {
             return Err("request_too_large".into());
         }
-        self.broken = true;
-        let start = Instant::now();
-        let input = self.child.stdin.as_mut().ok_or("disconnected")?;
-        timeout(WAIT, input.write_all(&buf))
-            .await
-            .map_err(|_| "write_timeout")?
-            .map_err(|_| "disconnected")?;
-        // A timed-out read is resumable. Keep an incomplete frame for the next call.
-        self.broken = false;
-        let result = timeout(WAIT.saturating_sub(start.elapsed()), self.response())
-            .await
-            .map_err(|_| "timeout")?;
+        self.output.try_send(request).map_err(|_| "busy")?;
+        let result = timeout_at(deadline, self.response()).await.map_err(|_| "timeout")?;
         self.broken = result.is_err();
         let reply = result?;
         if let Some(error) = reply.get("error") {
@@ -110,12 +138,7 @@ impl Process {
 
     async fn response(&mut self) -> Result<Value> {
         loop {
-            if !frame(&mut self.stdout, &mut self.partial).await? {
-                return Err("disconnected".into());
-            }
-            let parsed = serde_json::from_slice::<Value>(&self.partial);
-            self.partial.clear();
-            let reply = parsed.map_err(|_| "invalid_frame")?;
+            let reply = self.replies.recv().await.ok_or("disconnected")??;
             let id = reply["id"].as_u64().ok_or("invalid_reply")?;
             if reply["instance"] != self.instance
                 || id == 0
@@ -174,5 +197,81 @@ impl Process {
             return Err("stop_failed".into());
         }
         Ok(())
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.pump.abort()
+    }
+}
+
+struct Pipe {
+    stdout: BufReader<ChildStdout>,
+    stdin: Option<ChildStdin>,
+    instance: String,
+    manifest: Manifest,
+    root: PathBuf,
+    router: Rc<Router>,
+}
+
+impl Pipe {
+    async fn write(&mut self, value: Value) -> Result<()> {
+        let mut text = value.to_string();
+        if text.len() >= LIMIT {
+            text = json!({"call":value["call"],"instance":self.instance,"error":"response_too_large"}).to_string();
+        }
+        text.push('\n');
+        timeout(
+            WAIT,
+            self.stdin.as_mut().ok_or("disconnected")?.write_all(text.as_bytes()),
+        )
+        .await
+        .map_err(|_| "write_timeout")?
+        .map_err(|_| "disconnected")?;
+        if value["method"] == "stop" {
+            self.stdin.take();
+        }
+        Ok(())
+    }
+
+    async fn run(mut self, mut output: mpsc::Receiver<Value>, replies: &mpsc::Sender<Result<Value>>) -> Result<()> {
+        let mut buf = Vec::new();
+        let mut last = 0;
+        let mut calls = JoinSet::new();
+        loop {
+            tokio::select! {
+                msg=output.recv()=>self.write(msg.ok_or("disconnected")?).await?,
+                Some(reply)=calls.join_next(),if !calls.is_empty()=>self.write(reply.map_err(|_|"route_failed")?).await?,
+                frame=frame(&mut self.stdout,&mut buf)=>{
+                    if !frame? {return Err("disconnected".into())}
+                    let v:Value=serde_json::from_slice(&buf).map_err(|_|"invalid_frame")?;
+                    buf.clear();
+                    if v.get("call").is_none(){
+                        replies.try_send(Ok(v)).map_err(|_|"invalid_reply")?;
+                        continue
+                    }
+                    let r:Call=serde_json::from_value(v).map_err(|_|"invalid_call")?;
+                    if r.call<=last || r.instance!=self.instance || !(1..=5000).contains(&r.timeout_ms){return Err("invalid_call".into())}
+                    last=r.call;
+                    let mut reply=json!({"call":r.call,"instance":r.instance});
+                    if calls.len()>=8{
+                        reply["error"]=json!("busy");
+                        self.write(reply).await?;
+                        continue;
+                    }
+                    let router=self.router.clone();
+                    let m=self.manifest.clone();
+                    let root=self.root.clone();
+                    calls.spawn_local(async move{
+                        match router.forward(&root,&m,&r).await{
+                            Ok(result)=>reply["result"]=result,
+                            Err(error)=>reply["error"]=json!(error),
+                        }
+                        reply
+                    });
+                }
+            }
+        }
     }
 }

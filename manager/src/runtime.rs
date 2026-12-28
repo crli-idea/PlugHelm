@@ -21,6 +21,7 @@ pub struct Request {
     pub id: u64,
     pub op: String,
     pub plugin: String,
+    pub provider: String,
     pub revision: Option<u64>,
     pub command: String,
     pub version: Option<u32>,
@@ -30,29 +31,59 @@ pub struct Request {
 
 #[derive(Default)]
 pub struct Slot {
+    router: std::rc::Rc<crate::router::Router>,
+    pub identity: RefCell<Option<String>>,
     pub live: RefCell<Option<Manifest>>,
     state: Mutex<Instance>,
     last: RefCell<Option<String>>,
     stopping: Cell<bool>,
-    cancel: Notify,
+    pub cancel: Notify,
     epoch: Cell<u64>,
     queued: Cell<u8>,
 }
 
 #[derive(Default)]
-struct Instance {
+pub struct Instance {
     process: Option<Process>,
     applied: Option<u64>,
     stopped: bool,
 }
 
 impl Slot {
+    pub fn new(router: std::rc::Rc<crate::router::Router>) -> Self {
+        Self {
+            router,
+            ..Self::default()
+        }
+    }
+    pub fn check(&self, id: &str) -> Result<()> {
+        if self.stopping.get() || self.identity.borrow().as_deref() != Some(id) {
+            return Err("not_ready".into());
+        }
+        Ok(())
+    }
+    pub async fn lock_route(&self) -> Result<tokio::sync::MutexGuard<'_, Instance>> {
+        if self.queued.get() >= 8 {
+            return Err("busy".into());
+        }
+        struct Guard<'a>(&'a Cell<u8>);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+        self.queued.set(self.queued.get() + 1);
+        let _guard = Guard(&self.queued);
+        Ok(self.state.lock().await)
+    }
+
     pub fn reap(&self) {
         if let Ok(mut state) = self.state.try_lock()
             && state.process.as_mut().is_some_and(Process::exited)
         {
             state.process = None;
             state.applied = None;
+            self.identity.take();
             self.live.take();
             self.last.replace(Some("unexpected_exit".into()));
         }
@@ -112,6 +143,7 @@ impl Slot {
             }
         }
         if state.process.is_none() {
+            self.identity.take();
             self.live.take();
         }
         self.last.replace(match &result {
@@ -148,6 +180,7 @@ impl Slot {
         }
         if req.op == "restart" {
             s.finish(true).await?;
+            self.identity.take();
             self.live.take();
         }
         let m = self.live.borrow().clone().map(Ok).unwrap_or(selected)?;
@@ -171,7 +204,7 @@ impl Slot {
         if s.process.is_none() {
             let result = tokio::select! {
                 _=self.cancel.notified()=>Err("cancelled".into()),
-                result=s.start(root,&m,node)=>result,
+                result=s.start(root,&m,node,self.router.clone())=>result,
             };
             if let Err(e) = result {
                 let cleanup = s.finish(false).await;
@@ -181,6 +214,7 @@ impl Slot {
                 return Err(e);
             }
             self.live.replace(Some(m.clone()));
+            self.identity.replace(s.process.as_ref().map(|p| p.instance.clone()));
         }
         let p = s.process.as_mut().ok_or("not_ready")?;
         if s.applied.is_none() {
@@ -189,7 +223,10 @@ impl Slot {
         if req.op != "call" {
             return Ok(json!({"ready":true,"instance":p.instance,"revision":s.applied}));
         }
-        let reply = p.rpc(&req.command, req.params.clone()).await;
+        let reply = tokio::select! {
+            _=self.cancel.notified()=> Err("cancelled".into()),
+            result=p.rpc(&req.command, req.params.clone())=>result,
+        };
         if m.mode == "once" {
             s.finish(true).await?;
         }
@@ -198,8 +235,21 @@ impl Slot {
 }
 
 impl Instance {
-    async fn start(&mut self, root: &Path, m: &Manifest, mut node: Value) -> Result<()> {
-        self.process = Some(Process::spawn(m)?);
+    pub async fn forward(&mut self, r: &crate::router::Call, deadline: tokio::time::Instant) -> Result<Value> {
+        let p = self.process.as_mut().ok_or("not_ready")?;
+        if self.applied.is_none() || p.broken {
+            return Err("not_ready".into());
+        }
+        p.request(&r.command, r.params.clone(), deadline).await
+    }
+    async fn start(
+        &mut self,
+        root: &Path,
+        m: &Manifest,
+        mut node: Value,
+        router: std::rc::Rc<crate::router::Router>,
+    ) -> Result<()> {
+        self.process = Some(Process::spawn(m, root, router)?);
         let p = self.process.as_mut().unwrap();
         p.hello(m).await?;
         if let Some(pending) = node.get("pending") {

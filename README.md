@@ -6,7 +6,7 @@ PlugHelm 是用 Rust 编写的轻量插件管理器，支持 Windows 和 Linux�
 
 ## 仓库分工
 
-本仓库维护管理器、[公开协议](docs/protocol.md)、可选的 [Rust 通信库](libs/peer/README.md) 和通用测试。业务插件及其界面、资源、测试统一在 [TrayGroups](https://github.com/crli-idea/TrayGroups) 开发。两边独立构建和发布，运行时只通过公开协议交互。
+本仓库维护管理器、[公开协议](docs/protocol.md)、可选的 [Rust 通信库](libs/peer/README.md) 和通用测试。业务插件及其界面、资源、测试在 [TrayGroups](https://github.com/crli-idea/TrayGroups) 和 [ICTP2P](https://github.com/crli-idea/ICTP2P) 等独立仓库开发。两边独立构建和发布，运行时只通过公开协议交互。
 
 开发时可将插件仓库检出到 [plugins/](plugins/README.md) 下，例如 `plugins/TrayGroups/tray/test/`。这是独立 Git 仓库，管理器构建不依赖其存在。统一规范见 [docs/](docs/development.md)。
 
@@ -69,4 +69,4 @@ cargo build --manifest-path manager/Cargo.toml --target-dir target/linux --relea
 - [验收条件](docs/acceptance.md)：规定什么证据才能证明独立性、隔离性和跨平台能力。
 
 
-基础协议已实现常驻、按需和一次任务、直接调用及 YAML 管理。事件订阅、插件反向请求、空闲策略、独立异常恢复和正式发行组合仍未交付。新插件可选用 [peer 通信库](libs/peer/README.md)。详见[实现与测试](docs/base.md)。
+基础协议已实现常驻、按需和一次任务、直接调用、显式授权的插件反向请求及 YAML 管理（仅协议 v2）。事件订阅、空闲策略、独立异常恢复和正式发行组合仍未交付。新插件可选用 [peer 通信库](libs/peer/README.md)。详见[实现与测试](docs/base.md)。

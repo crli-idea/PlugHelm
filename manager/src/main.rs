@@ -2,6 +2,7 @@ mod config;
 mod discovery;
 mod host;
 mod protocol;
+mod router;
 mod runtime;
 
 use serde_json::json;
@@ -22,7 +23,7 @@ async fn main() -> ExitCode {
     let output = match op.to_str() {
         Some("help" | "--help" | "-h") => {
             println!(
-                "plughelm [--root DIR] [list | serve | request JSON]\nserve: list refresh status enable disable start stop restart reload call config preview commit stage exit"
+                "plughelm [--root DIR] [list | serve | request JSON]\nserve: list refresh status enable disable grant revoke start stop restart reload call config preview commit stage exit"
             );
             return ExitCode::SUCCESS;
         }

@@ -1,4 +1,6 @@
-//! Optional v1 stdio transport for small, serially dispatched plugins.
+//! Optional v2 stdio transport for small, serially dispatched plugins.
+mod client;
+pub use client::Client;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{
@@ -13,6 +15,7 @@ pub trait Service: Sized {
     type Settings: DeserializeOwned;
     fn validate(settings: &Self::Settings) -> Result<()>;
     fn start(settings: Self::Settings) -> Result<Self>;
+    fn connected(&mut self, _client: Client) {}
     fn call(&mut self, method: &str, params: &Value) -> Result<Value>;
     fn reload(&mut self, settings: Self::Settings) -> Result<()> {
         *self = Self::start(settings)?;
@@ -34,13 +37,17 @@ struct Request {
     timeout_ms: u64,
 }
 
-fn read(input: &mut impl BufRead) -> Option<Request> {
+fn read(input: &mut impl BufRead) -> Option<Value> {
     let mut buf = Vec::new();
     input.take(65537).read_until(b'\n', &mut buf).ok()?;
     if buf.last() != Some(&b'\n') || buf.len() > 65536 {
         return None;
     }
-    let r: Request = serde_json::from_slice(&buf).ok()?;
+    serde_json::from_slice(&buf).ok()
+}
+
+fn parse(v: Value) -> Option<Request> {
+    let r: Request = serde_json::from_value(v).ok()?;
     (r.id > 0
         && !r.instance.is_empty()
         && r.instance.len() <= 64
@@ -104,10 +111,10 @@ pub fn run<S: Service>(name: &str, version: &str) -> std::process::ExitCode {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--managed")) {
         return ExitCode::FAILURE;
     }
-    let Some(hello) = read(&mut io::stdin().lock()) else {
+    let Some(hello) = read(&mut io::stdin().lock()).and_then(parse) else {
         return ExitCode::FAILURE;
     };
-    let identity = json!({"plugin":name,"version":version,"protocol":1});
+    let identity = json!({"plugin":name,"version":version,"protocol":2});
     if hello.method != "hello" || hello.params != identity {
         hello.reply(Err("incompatible"));
         return ExitCode::FAILURE;
@@ -116,13 +123,23 @@ pub fn run<S: Service>(name: &str, version: &str) -> std::process::ExitCode {
         return ExitCode::FAILURE;
     }
     let (tx, rx) = sync_channel(8);
+    let client = Client::new(hello.instance.clone());
+    let reader = client.clone();
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
-        while let Some(r) = read(&mut input) {
+        while let Some(value) = read(&mut input) {
+            if value.get("call").is_some() {
+                if reader.receive(value).is_none() {
+                    break;
+                }
+                continue;
+            }
+            let Some(r) = parse(value) else { break };
             if tx.send((Instant::now(), r)).is_err() {
                 break;
             }
         }
+        reader.close();
     });
     let mut running: Option<S> = None;
     let mut revision = None;
@@ -153,6 +170,11 @@ pub fn run<S: Service>(name: &str, version: &str) -> std::process::ExitCode {
             last = r.id;
             dispatch(&mut running, &mut revision, &r)
         };
+        if matches!(r.method.as_str(), "start" | "reload") && result.is_ok() {
+            if let Some(s) = running.as_mut() {
+                s.connected(client.clone());
+            }
+        }
         let end = r.method == "stop" && result.is_ok();
         if !r.reply(result) || end {
             break;

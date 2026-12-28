@@ -25,6 +25,8 @@ pub struct Manifest {
     #[serde(default)]
     pub commands: BTreeMap<String, u32>,
     #[serde(default)]
+    pub uses: BTreeMap<String, u32>,
+    #[serde(default)]
     pub defaults: Fields,
     #[serde(default)]
     pub validate: bool,
@@ -62,7 +64,7 @@ impl Manifest {
         {
             return Err("invalid_identity".into());
         }
-        if self.protocol != 1 {
+        if self.protocol != 2 {
             return Err("incompatible".into());
         }
         if !self.platforms.iter().any(|p| p == std::env::consts::OS) {
@@ -75,6 +77,7 @@ impl Manifest {
         if self
             .commands
             .iter()
+            .chain(&self.uses)
             .any(|(k, v)| !valid(k) || reserved.contains(&k.as_str()) || *v == 0)
         {
             return Err("invalid_command".into());
@@ -83,7 +86,7 @@ impl Manifest {
         Ok(self)
     }
     pub fn info(&self) -> Value {
-        json!({"name":self.name,"version":self.version,"mode":self.mode,"commands":self.commands})
+        json!({"name":self.name,"version":self.version,"mode":self.mode,"commands":self.commands,"uses":self.uses,"protocol":self.protocol})
     }
 }
 

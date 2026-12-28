@@ -30,6 +30,13 @@ for line in sys.stdin:
             time.sleep(20)
         Path("clean").touch()
         reply["result"] = {"stopped": True}
+    elif method == "ask":
+        msg = dict(call=request["id"], instance=request["instance"], command=params["command"],
+                   version=1, timeout_ms=3000, params=params.get("params"))
+        print(json.dumps(msg), flush=True)
+        answer = json.loads(next(sys.stdin))
+        assert answer.pop("call") == request["id"] and answer.pop("instance") == request["instance"]
+        reply["result"] = answer
     elif method == "echo":
         if params == "delay":
             time.sleep(5.35)

@@ -35,7 +35,7 @@ def install(name, mode="resident", js=False, **attrs):
         interpreter = shutil.which("node") if js else sys.executable
         target.write_bytes(f"#!{interpreter}\n".encode() + (here / src).read_bytes())
         target.chmod(0o755)
-    manifest = dict(id=name, name=name, version="1.2.3", protocol=1, platforms=["windows", "linux"],
+    manifest = dict(id=name, name=name, version="1.2.3", protocol=2, platforms=["windows", "linux"],
                     mode=mode, entry=target.name, args=[src] if win else [], commands={"echo": 1},
                     defaults={"n": 1})
     manifest.update(attrs)
@@ -145,7 +145,34 @@ def check():
         assert (solo / "clean").exists() and s.do("status", "solo")["state"] == "stopped"
     assert (b / "clean").exists() and hashlib.sha256(exe.read_bytes()).digest() == digest
     print("PASS restart, shutdown, plugin removal, config retained, host digest unchanged")
+    routing()
     recovery()
+
+
+def routing():
+    install("caller", commands={"ask": 1}, uses={"echo": 1, "ask": 1})
+    install("other", commands={"ask": 1}, uses={"ask": 1})
+    with Session() as s:
+        for name in ("caller", "other"):
+            s.do("enable", name, revision=0)
+            s.do("start", name)
+        s.do("start", "beta")
+        def ask(cmd, params=None):
+            return s.do("call", "caller", command="ask", params=dict(command=cmd, params=params))
+        assert ask("echo") == {"error": "denied"}
+        assert ask("enable") == {"error": "undeclared"}
+        s.do("grant", "caller", command="echo", provider="beta", revision=1)
+        assert ask("echo", 83)["result"][0] == 83
+        s.do("revoke", "caller", command="echo", revision=2)
+        assert ask("echo") == {"error": "denied"}
+        s.do("grant", "caller", command="ask", provider="other", revision=3)
+        s.do("grant", "other", command="ask", provider="caller", revision=1)
+        assert ask("ask", dict(command="ask"))["result"] == {"error": "cycle"}
+        s.do("stop", "other")
+        assert ask("ask") == {"error": "not_ready"}
+        s.do("disable", "caller", revision=4)
+        s.do("disable", "other", revision=2)
+    print("PASS bidirectional calls, declaration, grant, revoke, cycle, stopped provider")
 
 
 def bad_manifests(s):
@@ -153,11 +180,12 @@ def bad_manifests(s):
     install("copy-two", id="duplicate")
     install("unsupported", platforms=["linux" if win else "windows"])
     install("escape", entry="../beta/peer")
-    install("future", protocol=2)
+    install("legacy", protocol=1)
+    install("future", protocol=3)
     install("broken", unexpected=True)
     denied = {r["id"]: r.get("unavailable") for r in s.do("refresh")}
     for name, error in (("duplicate", "duplicate_id"), ("unsupported", "unsupported_platform"),
-                        ("escape", "invalid_entry"), ("future", "incompatible"), ("broken", "invalid_manifest")):
+                        ("escape", "invalid_entry"), ("legacy", "incompatible"), ("future", "incompatible"), ("broken", "invalid_manifest")):
         assert denied[name] == error
         s.do("enable", name, revision=0, error=error)
     assert not any((p / "created").exists() for p in plugins.iterdir() if p.name != "beta")

@@ -18,6 +18,7 @@ use tokio::{
 };
 
 struct Host {
+    router: Rc<crate::router::Router>,
     root: PathBuf,
     catalog: RefCell<Catalog>,
     slots: RefCell<BTreeMap<String, Rc<Slot>>>,
@@ -30,6 +31,7 @@ impl Host {
             catalog: RefCell::new(discovery::scan(&root)?),
             root,
             slots: RefCell::default(),
+            router: Rc::default(),
         })
     }
 
@@ -114,6 +116,9 @@ impl Host {
             return Err("invalid_id".into());
         }
         let installed = self.installed(id);
+        if matches!(req.op.as_str(), "grant" | "revoke") {
+            return crate::router::authorize(&self.root, &req, installed, self.installed(&req.provider));
+        }
         if req.op == "status" {
             return Ok(self.status(&cfg, id));
         }
@@ -126,7 +131,16 @@ impl Host {
         {
             return Err(e.clone());
         }
-        let slot = self.slots.borrow_mut().entry(id.clone()).or_default().clone();
+        let slot = self
+            .slots
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| {
+                let slot = Rc::new(Slot::new(self.router.clone()));
+                self.router.slots.borrow_mut().insert(id.clone(), Rc::downgrade(&slot));
+                slot
+            })
+            .clone();
         slot.reap();
         slot.execute(&self.root, installed, &req).await
     }
@@ -140,7 +154,7 @@ pub async fn once(root: &Path, text: &str) -> Result<Value> {
     let req: Request = serde_json::from_str(text).map_err(|_| "invalid_request")?;
     let _guard = match req.op.as_str() {
         "list" | "config" | "preview" | "status" => None,
-        "enable" | "disable" | "commit" | "stage" => Some(config::lock(root)?),
+        "enable" | "disable" | "grant" | "revoke" | "commit" | "stage" => Some(config::lock(root)?),
         _ => return Err("use_serve".into()),
     };
     Host::open(root)?.dispatch(req).await

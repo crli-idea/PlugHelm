@@ -1,6 +1,6 @@
 # 插件契约
 
-本文规定跨语言互操作必须满足的行为。不得用某个语言的内部结构充当协议。下文定义基础协议 v1；未实现的扩展必须拒绝。
+本文规定跨语言互操作必须满足的行为。不得用某个语言的内部结构充当协议。下文定义协议 v2；未实现的扩展必须拒绝。
 
 ## 发现与身份
 
@@ -39,9 +39,15 @@
 
 管理器只协调停机、启动和就绪确认。下载、版本选择、文件校验、替换、回滚及历史数据迁移属于独立的更新能力。更新管理器自身时，执行替换的程序必须能在管理器退出后独立完成任务。不得将历史业务适配重新放回管理器。
 
-## 基础协议 v1
+## 协议 v2
 
-- A03–05、A22：每个 plugins/ 直接子目录的 plugin.yml 必填 id、name、version（三段数字）、protocol: 1、platforms（windows/linux 数组）、mode（resident/demand/once）、entry。id 和命令名为小写 ASCII 字母开头的 1–64 位字母、数字、点、短横线或下划线。可选 args 字符串数组、commands（命令名到正整数能力版本）、defaults 配置对象、validate 布尔值。清单未知字段、重复键、越界路径、控制方法名和未知模式拒绝。未声明的能力不可调用。
-- A05、A06、A19、A22：子进程 stdin/stdout 单通道顺序请求应答，UTF-8 JSON 对象，每帧含 LF 最多 65536 字节。请求为 id（递增 u64）、instance（每次启动唯一）、method、params、timeout_ms（剩余毫秒）。响应原样回送 id 和 instance，仅附 result 或字符串 error。损坏、超长、未来编号、错实例或 EOF 使通道失败；已超时的旧编号响应丢弃。每个插件最多 8 项，排队和单次应答各限 5 秒。无自动重试。超时不自动重放；停止、退出可取消未完成启动。
-- A14、A18：hello 参数 plugin、version、protocol 必须原样返回。validate 请求携带 revision 和 settings，确认 valid:true；start 确认 ready:true 和 revision；reload 确认 applied:true 和 revision；stop 确认 stopped:true 并正常退出。清理必须由插件在 EOF、stop 或下次授权启动时完成。独立恢复、事件、跨插件反向调用未开放，保留 recover 和 event 方法，拒绝声明或投递此类消息。当前只有用户到插件一跳，不接收插件发来的控制帧。
+- A03–05、A22：每个 plugins/ 直接子目录的 plugin.yml 必填 id、name、version（三段数字）、protocol: 2（其他版本一律拒绝）、platforms（windows/linux 数组）、mode（resident/demand/once）、entry。id 和命令名为小写 ASCII 字母开头的 1–64 位字母、数字、点、短横线或下划线。可选 uses（要调用的命令名到能力版本）、args 字符串数组、commands（命令名到正整数能力版本）、defaults 配置对象、validate 布尔值。清单未知字段、重复键、越界路径、控制方法名和未知模式拒绝。未声明的能力不可调用。
+- A05、A06、A19、A22：子进程 stdin/stdout 单通道双向异步请求应答，UTF-8 JSON 对象，每帧含 LF 最多 65536 字节。请求为 id（递增 u64）、instance（每次启动唯一）、method、params、timeout_ms（剩余毫秒）。响应原样回送 id 和 instance，仅附 result 或字符串 error。损坏、超长、未来编号、错实例或 EOF 使通道失败；已超时的旧编号响应丢弃。每个插件最多 8 项，排队和单次应答各限 5 秒。无自动重试。超时不自动重放；停止、退出可取消未完成启动。
+- A14、A18：hello 参数 plugin、version、protocol 必须原样返回。validate 请求携带 revision 和 settings，确认 valid:true；start 确认 ready:true 和 revision；reload 确认 applied:true 和 revision；stop 确认 stopped:true 并正常退出。清理必须由插件在 EOF、stop 或下次授权启动时完成。独立恢复、事件未开放，保留 recover 和 event 方法，拒绝声明或投递此类消息。插件不得发起管理操作。
 - A07–09、A13、A15–17：用户直接通过本地管理 CLI 或 serve 的 stdin 授权。会话采用 JSON 行，id 标识请求，op 指定操作，plugin 指定目标；响应按 id 关联，result 或 error。写入必须指定 revision；配置补丁按顶层字段合并，stage 仅暂存，提交与应用结果分别报告。call 接收 command、version（默认 1）、params，多个提供方须显式选择。进程启动或单次命令失败返回非零，正常退出为 0；会话内单条错误不结束服务。
+
+## 插件主动调用
+
+- 唯一协议为 2。能力版本独立，默认为 1。管理入口通过 `{"op":"grant","plugin":"a","command":"echo","version":1,"provider":"b","revision":1}` 绑定消费者、能力和提供者。撤销用 revoke，省略 provider。变更在共享 YAML 的 plugins.a.grants，按节点修订提交；不会唤醒目标。未授权、禁用、未就绪或版本不符均拒绝，不转向其他提供者。
+- 就绪实例可发送 `{"call":1,"instance":"…","command":"echo","version":1,"params":{},"timeout_ms":4500}`。call 是与管理器 id 独立的递增非零编号；返回 call、instance 及 result 或 error。来源由管道决定，声明来自运行清单。只路由已运行服务，不允许代发管理命令。
+- 每实例最多 8 项在途，1–5000 ms 总期限，排队后重验授权，停止时取消，禁止等待环，限制 8 层。超时后结果未知，禁止自动重试。撤销阻止新调用及队列中尚未交付的请求，不回滚已交付的操作。

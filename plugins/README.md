@@ -2,6 +2,7 @@
 
 | 独立仓库 | 内容 |
 | --- | --- |
+| [ICTP2P](https://github.com/crli-idea/ICTP2P) | 用户态组网、本地 Web 面板 |
 | [TrayGroups](https://github.com/crli-idea/TrayGroups) | Windows 托盘、截图、壁纸、SSHFS 及其测试 |
 
 按需在 PlugHelm 仓库根执行：
