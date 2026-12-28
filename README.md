@@ -8,6 +8,8 @@ PlugHelm 是用 Rust 编写的轻量插件管理器，支持 Windows 和 Linux�
 
 本仓库维护管理器、[公开协议](docs/protocol.md)、可选的 [Rust 通信库](libs/peer/README.md) 和通用测试。业务插件及其界面、资源、测试统一在 [TrayGroups](https://github.com/crli-idea/TrayGroups) 开发。两边独立构建和发布，运行时只通过公开协议交互。
 
+开发时可将插件仓库检出到 [plugins/](plugins/README.md) 下，例如 `plugins/TrayGroups/tray/test/`。这是独立 Git 仓库，管理器构建不依赖其存在。统一规范见 [docs/](docs/development.md)。
+
 ## 独立构建
 
 Windows 和 Linux 使用同一份 `manager/`，需要 Rust 1.89 以上。工具链与 Cargo 缓存放在项目之外。构建只需要该目录和 Cargo.lock 锁定的依赖，不需要根工作区、业务源码、清单或工具库。

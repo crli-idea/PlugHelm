@@ -1,4 +1,6 @@
 target/
+/plugins/*
+!/plugins/README.md
 /config.yml
 /.manager.lock
 /data/

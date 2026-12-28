@@ -54,10 +54,10 @@ validate: true
 2026-12-28，随本页提交的 manager/，Rust/Cargo 1.101.0，Windows x64 GNU 与 WSL Ubuntu 22.04 x86_64 Linux。只复制 manager 的 src、Cargo.toml、Cargo.lock 和格式文件，加 Cargo vendor 提供的锁定通用依赖，使用各自全新的 CARGO_HOME 和目标目录，执行 cargo build --release --frozen 和 cargo tree --frozen。无插件清单、业务资源、可选库或构建脚本。两端默认入口均输出空数组。
 
 ```powershell
-python -u test/manager/check.py target/release/plughelm.exe
+python -u manager/test/check.py target/release/plughelm.exe
 ```
 
-Linux 执行 `python3 -u test/manager/check.py target/linux/release/plughelm`。测试脚本在 `target/test/` 内新建临时根目录，动态加入测试进程，退出清理。需 Python 3.10+，检测到 Node 时启用第二语言。不需个人配置或桌面。
+Linux 执行 `python3 -u manager/test/check.py target/linux/release/plughelm`。测试脚本在 `target/test/` 内新建临时根目录，动态加入测试进程，退出清理。需 Python 3.10+，检测到 Node 时启用第二语言。不需个人配置或桌面。
 
 | 场景 | 实测 |
 | --- | --- |

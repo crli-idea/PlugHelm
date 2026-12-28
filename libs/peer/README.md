@@ -6,4 +6,4 @@
 
 插件实现 `Service` 并调用 `peer::run`。validate 不应产生业务副作用；start 创建状态；reload 默认为构造成功后替换，可按需重写；call 实现清单中的业务命令；可选的 next 返回下次唤醒的 Instant，tick 决定执行什么。比如截图间隔和图片存放位置仅由截图插件理解。
 
-不使用此库也可以按协议实现插件，例如 [托盘原生消息循环](https://github.com/crli-idea/TrayGroups/blob/main/plugins/tray/src/protocol.rs) 与 [JavaScript 测试进程](../../test/manager/fixture.js)。
+不使用此库也可以按协议实现插件，例如 [托盘原生消息循环](https://github.com/crli-idea/TrayGroups/blob/main/tray/src/protocol.rs) 与 [JavaScript 测试进程](../../manager/test/fixture.js)。
