@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct Request {
     pub id: u64,
@@ -102,7 +102,7 @@ impl Slot {
             "stopped"
         };
         json!({"state":phase,"instance":state.process.as_ref().map(|p|&p.instance),"applied":state.applied,
-            "running_version":self.live.borrow().as_ref().map(|m|&m.version),"error":self.last.borrow().as_ref()})
+            "pid":state.process.as_ref().and_then(|p|p.pid()),"running_version":self.live.borrow().as_ref().map(|m|&m.version),"error":self.last.borrow().as_ref()})
     }
 
     pub fn cancel(&self) {
@@ -154,6 +154,14 @@ impl Slot {
     }
 
     async fn handle(&self, root: &Path, selected: Result<Manifest>, req: &Request, s: &mut Instance) -> Result<Value> {
+        if req.op == "idle" {
+            if !self.live.borrow().as_ref().is_some_and(|m| m.mode == "demand")
+                || !s.process.as_ref().is_some_and(|p| req.params["instance"] == p.instance)
+            {
+                return Err("stale_instance".into());
+            }
+            return s.finish(true).await;
+        }
         if req.op == "stop" {
             s.stopped = true;
             return s.finish(true).await;

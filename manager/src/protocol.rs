@@ -54,6 +54,9 @@ pub struct Process {
 }
 
 impl Process {
+    pub fn pid(&self) -> Option<u32> {
+        self.child.id()
+    }
     pub fn spawn(m: &Manifest, root: &Path, router: Rc<Router>) -> Result<Self> {
         static SEQ: AtomicU64 = AtomicU64::new(1);
         let time = SystemTime::now()

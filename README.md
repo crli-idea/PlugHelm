@@ -29,12 +29,15 @@ cargo build --manifest-path manager/Cargo.toml --target-dir target/linux --relea
 
 根目录的 `.cargo/config.toml` 只约定构建输出位置。单独复制 `manager/` 构建时使用 Cargo 默认的本地 `target/`。运行编译好的程序不需要 Rust。
 
-默认以可执行文件所在目录为数据根；长期使用请将程序复制到独立目录，或在命令前指定 `--root 已存在的目录`，避免清理构建产物时丢失配置。数据为 `plugins/<目录>/plugin.yml` 和 `config.yml`。新插件默认禁用。管理器仅使用进程的标准输入输出，不提供网络或桌面服务。
+默认以可执行文件所在目录为数据根；长期使用请将程序复制到独立目录，或在命令前指定 `--root 已存在的目录`，避免清理构建产物时丢失配置。数据为 `plugins/<目录>/plugin.yml` 和 `config.yml`。新插件默认禁用。默认只用标准输入输出；可显式打开本机用户管理通道。业务插件与管理器之间的 v2 管道不授予管理权限。
+
+详细分组与本地权限见[集合约定](docs/collections.md)。可选界面库见 [libs/ui](libs/ui/README.md)。
 
 ## 使用
 
 - `list`：离线查看发现结果和历史配置。无任何插件和历史记录时输出 `[]`。要查看运行状态请在对应会话内查询。
-- `request JSON`：单次离线 list、status、config、preview、enable、disable、stage、commit。不会启动业务进程。写操作与常驻会话互斥。
+- `request JSON`：支持 access 建立或撤销本地客户端权限。单次离线 list、status、config、preview、enable、disable、stage、commit。不会启动业务进程。写操作与常驻会话互斥。
+- `serve --local`：同时接受已授权本机客户端；`daemon`：只接受本机客户端。启动前先通过 stdin 或离线 request 配置 access，见[授权说明](docs/collections.md)。
 - `serve`：启动已启用的常驻项，逐行接收 JSON。下例在空目录可直接执行。通过 id 对应异步返回；对同一对象有顺序要求时，等上一条确认再发送下一条。exit 或输入结束时并行清理受管进程。
 
 ```json

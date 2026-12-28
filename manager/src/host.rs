@@ -17,6 +17,8 @@ use tokio::{
     task::{JoinSet, LocalSet},
 };
 
+mod local;
+
 struct Host {
     router: Rc<crate::router::Router>,
     root: PathBuf,
@@ -107,6 +109,11 @@ impl Host {
                 self.catalog.replace(discovery::scan(&self.root)?);
                 return Ok(self.list(&cfg));
             }
+            "info" => {
+                return Ok(
+                    json!({"version":env!("CARGO_PKG_VERSION"),"protocol":2,"pid":std::process::id(),"daemon":std::env::args_os().next_back().is_some_and(|s|s=="daemon")}),
+                );
+            }
             "list" => return Ok(self.list(&cfg)),
             "call" if req.plugin.is_empty() => req.plugin = self.resolve(&cfg, &req)?,
             _ => {}
@@ -116,6 +123,9 @@ impl Host {
             return Err("invalid_id".into());
         }
         let installed = self.installed(id);
+        if req.op == "access" {
+            return local::access(&self.root, &req, installed);
+        }
         if matches!(req.op.as_str(), "grant" | "revoke") {
             return crate::router::authorize(&self.root, &req, installed, self.installed(&req.provider));
         }
@@ -154,7 +164,7 @@ pub async fn once(root: &Path, text: &str) -> Result<Value> {
     let req: Request = serde_json::from_str(text).map_err(|_| "invalid_request")?;
     let _guard = match req.op.as_str() {
         "list" | "config" | "preview" | "status" => None,
-        "enable" | "disable" | "grant" | "revoke" | "commit" | "stage" => Some(config::lock(root)?),
+        "enable" | "disable" | "access" | "grant" | "revoke" | "commit" | "stage" => Some(config::lock(root)?),
         _ => return Err("use_serve".into()),
     };
     Host::open(root)?.dispatch(req).await
@@ -168,13 +178,19 @@ fn reply(id: u64, result: Result<Value>) {
     println!("{}", frame)
 }
 
-pub async fn serve(root: &Path) -> Result<()> {
+pub async fn serve(root: &Path, local: bool, daemon: bool) -> Result<()> {
     let _guard = config::lock(root)?;
     let host = Rc::new(Host::open(root)?);
-    LocalSet::new().run_until(session(host)).await
+    LocalSet::new().run_until(session(host, local, daemon)).await
 }
 
-async fn session(host: Rc<Host>) -> Result<()> {
+async fn session(host: Rc<Host>, local: bool, daemon: bool) -> Result<()> {
+    let mut server = if local {
+        Some(local::Server::new(&host.root)?)
+    } else {
+        None
+    };
+    let (shutdown, mut closed) = tokio::sync::mpsc::channel(1);
     let mut tasks = JoinSet::new();
     for (id, _) in Config::load(&host.root)?.nodes().filter(|(_, v)| v["enabled"] == true) {
         if host.installed(id).is_ok_and(|m| m.mode == "resident") {
@@ -192,7 +208,12 @@ async fn session(host: Rc<Host>) -> Result<()> {
         }
     }
     tokio::task::yield_now().await;
-    let exit = accept(&host, &mut tasks).await;
+    let exit = tokio::select! {
+        result=accept(&host,&mut tasks), if !daemon=>result,
+        result=local::listen(server.as_mut(),host.clone(),shutdown.clone()),if server.is_some()=>result.map(|_|None),
+        _=closed.recv()=>Ok(None),
+    };
+    drop(server);
     // Never re-read potentially broken configuration to stop an already owned child.
     let mut cleanup = JoinSet::new();
     for (id, slot) in host.slots.borrow().iter() {
