@@ -1,0 +1,16 @@
+[package]
+name = "plughelm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+yaml-edit = { version = "0.3.6", default-features = false }
+tokio = { version = "1", features = ["rt", "macros", "process", "time", "io-util", "io-std", "sync"] }
+
+[profile.release]
+strip = true
+opt-level = "s"

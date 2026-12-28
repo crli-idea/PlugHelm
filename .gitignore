@@ -1,0 +1,7 @@
+target/
+/config.yml
+/.manager.lock
+/data/
+/backup/
+/Captures/
+*.log
