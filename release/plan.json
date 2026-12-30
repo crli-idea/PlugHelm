@@ -19,7 +19,8 @@
     }
   },
   "build": [
-    "core"
+    "core",
+    "release/maintenance"
   ],
   "permissions": {
     "plughelm.tray": {
@@ -68,5 +69,9 @@
         "plughelm.control": "PlugHelm/control"
       }
     }
+  },
+  "maintenance": {
+    "helper": "update.exe",
+    "member": "apps/update"
   }
 }

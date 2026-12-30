@@ -57,6 +57,14 @@ def main():
             info["files"] = {name:hashlib.sha256(z.read(prefix+name)).hexdigest() for name in names}
             raw = json.dumps(info, sort_keys=True, separators=(",",":")).encode()
             approvals["signatures"][data["id"]] = key.sign(raw).hex()
+        if opt := config.get("maintenance"):
+            helper = opt["helper"]
+            record = dict(version=args.archive.name.split("-")[1].removeprefix("v"), platform="windows",
+                          archive=args.archive.name, sha256=approvals["sha256"],
+                          helper=helper, helper_sha256=hashlib.sha256(z.read(helper)).hexdigest(),
+                          path=config["apps"][opt["member"]]["path"])
+            raw = json.dumps(record,sort_keys=True,separators=(",",":")).encode()
+            approvals["platform"] = key.sign(raw).hex()
     print(json.dumps(approvals,sort_keys=True))
 
 

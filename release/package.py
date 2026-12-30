@@ -37,6 +37,7 @@ def bundle(archive):
         for name in plan.get("binaries", []):
             z.write(build / name, name)
         z.write(build / "compose.exe", "compose.exe")
+        z.write(build / plan["maintenance"]["helper"], plan["maintenance"]["helper"])
         for path, label in plan["groups"].items():
             z.writestr("plugins/" + path + "/group.yml", "name: " + label + "\n")
         for app, spec, raw, prefix in apps():
@@ -55,6 +56,14 @@ def bundle(archive):
             z.writestr("Start.cmd", start)
             boot = {f:sha((build/f).read_bytes()) for f in plan["binaries"]}
             z.writestr("bootstrap.json", json.dumps({**boot,"Start.cmd":sha(start)}))
+
+
+def platform_manifest(archive, z, spec):
+    helper = plan["maintenance"]["helper"]
+    record = dict(version=archive.name.split("-")[1].removeprefix("v"), platform="windows",
+                  archive=archive.name, sha256=sha(archive.read_bytes()),
+                  helper=helper, helper_sha256=sha(z.read(helper)), path=spec["path"])
+    return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
 
 
 def publish(archive, approval):
@@ -78,6 +87,13 @@ def publish(archive, approval):
                     package.writestr("app/" + name, data)
                 package.writestr("release.json", index)
                 package.writestr("release.sig", sig)
+        member = plan["maintenance"]["member"]
+        spec = plan["apps"][member]
+        meta = yaml.safe_load(Path(member, "plugin.yml").read_bytes())["metadata"]
+        raw = platform_manifest(archive, z, spec)
+        signature = approval["platform"]
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(meta["distribution.ed25519"])).verify(bytes.fromhex(signature), raw)
+        (out / "platform.json").write_text(json.dumps(dict(manifest=raw.decode(),signature=signature)), "utf8")
         with ZipFile(out / "PlugHelm-Core-windows-x64.zip", "x", ZIP_DEFLATED) as core:
             for name in plan["binaries"]:
                 core.writestr(name, z.read(name))

@@ -125,7 +125,7 @@ impl View {
                     },
                 );
             }
-            for i in [20, 21, 22, 23, 24] {
+            for i in [20, 21] {
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
                     GetDlgItem(self.h, i),
                     (!adding).into(),
@@ -139,8 +139,22 @@ impl View {
             .cloned()
             .unwrap_or_default();
         let default = self.apps.get(&self.selected).and_then(|a| a.declared());
-        let custom = adding || !cfg.source.is_empty();
-        let display = cfg.resolve(self.apps.get(&self.selected));
+        let platform = self.apps.get(&self.selected).is_some_and(|a| a.platform());
+        let custom = adding || (!platform && !cfg.source.is_empty());
+        unsafe {
+            for i in [14, 15, 16, 22, 23, 24] {
+                let enabled = !platform && (!adding || i <= 16);
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    GetDlgItem(self.h, i),
+                    enabled.into(),
+                );
+            }
+        }
+        let display = if platform {
+            default.clone().unwrap_or_default()
+        } else {
+            cfg.resolve(self.apps.get(&self.selected))
+        };
         self.set(12, &display.source);
         self.set(13, &display.public_key);
         self.set(
@@ -252,6 +266,7 @@ impl View {
         };
         if button != 35
             && !self.selected.is_empty()
+            && !self.apps.get(&self.selected).is_some_and(|a| a.platform())
             && self
                 .cfg
                 .sources
@@ -295,9 +310,18 @@ impl View {
             for (i, id) in self.ids.iter().enumerate() {
                 let app = self.apps.get(id);
                 let status = app.map_or("未安装", |a| a.version.as_str());
-                for (col, value) in [app.map_or(id.as_str(), |a| a.name.as_str()), status]
-                    .iter()
-                    .enumerate()
+                for (col, value) in [
+                    app.map_or(id.as_str(), |a| {
+                        if a.platform() {
+                            "主程序和更新器"
+                        } else {
+                            a.name.as_str()
+                        }
+                    }),
+                    status,
+                ]
+                .iter()
+                .enumerate()
                 {
                     let mut text = wide(value);
                     let item = LVITEMW {
@@ -440,6 +464,7 @@ impl View {
             return Err("请从列表中选择应用，或为新应用保存来源。");
         }
         if (w == 20 || w == 21)
+            && !self.apps.get(&id).is_some_and(|a| a.platform())
             && self.cfg.sources.get(&id).cloned().unwrap_or_default() != self.draft()?
         {
             return Err("请先保存更新设置。");

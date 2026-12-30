@@ -25,7 +25,9 @@ def exercise(build,root):
     leaf=root/'plugins'/'leaf'
     feed=root/'signed release'
     for d in (home/'app',leaf/'app',feed):d.mkdir(parents=True)
-    shutil.copy2(HERE/'plugin.yml',home/'app')
+    spec=yaml.safe_load((HERE/'plugin.yml').read_bytes())
+    spec.pop('metadata') # No network access in offline App revision tests.
+    (home/'app/plugin.yml').write_text(json.dumps(spec))
     shutil.copy2(build/'plughelm_update.dll',home/'app')
     src=root/'app.c'
     src.write_text('__declspec(dllexport) int plughelm_v1(unsigned op, void *data, unsigned long long length){return 0;}')

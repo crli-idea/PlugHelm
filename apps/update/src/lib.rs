@@ -1,3 +1,4 @@
+mod platform;
 #[path = "../layout_resize.rs"]
 mod resize;
 mod service;

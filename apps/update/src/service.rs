@@ -77,6 +77,11 @@ pub struct App {
     pub status: String,
 }
 impl App {
+    pub fn platform(&self) -> bool {
+        self.metadata
+            .get("distribution.platform")
+            .is_some_and(|name| name == "platform.json")
+    }
     pub fn declared(&self) -> Option<Source> {
         let source = self.metadata.get("distribution.source")?;
         let cfg = Source {
@@ -128,7 +133,7 @@ pub struct Report {
     pub message: String,
 }
 impl Report {
-    fn new(id: &str, status: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(id: &str, status: &str, message: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             status: status.into(),
@@ -160,6 +165,13 @@ impl Service {
         }
         if STOP.load(Ordering::Acquire) {
             return Err("已停止。");
+        }
+        if let Some(app) = app.filter(|a| a.platform()) {
+            let report = crate::platform::execute(&self.data, app, job)?;
+            if report.status == "已排队" {
+                self.pending.insert(id.to_owned());
+            }
+            return Ok(report);
         }
         let current = app.map_or("", |a| a.version.as_str());
         if app.is_some_and(|a| {

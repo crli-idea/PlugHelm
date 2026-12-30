@@ -46,7 +46,7 @@ pub fn simple(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 #[derive(Clone)]
-enum Storage {
+pub(crate) enum Storage {
     Local(PathBuf),
     Github(Client, String),
 }
@@ -62,7 +62,7 @@ fn capped(stream: impl Read, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 impl Storage {
-    fn open(source: &str, tag: Option<&str>) -> Result<Self> {
+    pub(crate) fn open(source: &str, tag: Option<&str>) -> Result<Self> {
         if let Some(repo) = source.strip_prefix("github:") {
             let http = Client::builder()
                 .user_agent("PlugHelm-Update/1")
@@ -84,7 +84,7 @@ impl Storage {
             Ok(Self::Local(PathBuf::from(source)))
         }
     }
-    fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>> {
+    pub(crate) fn read(&self, name: &str, limit: u64) -> Result<Vec<u8>> {
         if !simple(name) {
             return Err("无效文件名。");
         }
@@ -113,9 +113,23 @@ impl Storage {
     }
 }
 #[derive(Clone, Deserialize)]
-struct Signed {
-    manifest: String,
-    signature: String,
+pub(crate) struct Signed {
+    pub manifest: String,
+    pub signature: String,
+}
+
+pub(crate) fn verify_signed(index: &str, signature: &str, public: [u8; 32]) -> Result<[u8; 64]> {
+    if index.len() > 65536 || signature.len() != 128 || !signature.is_ascii() {
+        return Err("发布签名或清单长度无效。");
+    }
+    let mut sig = [0; 64];
+    for (i, b) in sig.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&signature[i * 2..i * 2 + 2], 16).map_err(|_| "发布签名无效。")?;
+    }
+    UnparsedPublicKey::new(&ED25519, public)
+        .verify(index.as_bytes(), &sig)
+        .map_err(|_| "发布签名无效。")?;
+    Ok(sig)
 }
 
 pub struct Candidate {
@@ -166,17 +180,7 @@ impl Candidate {
             .get(id)
             .cloned()
             .ok_or("发布索引中没有此应用。")?;
-        if index.len() > 65536 || signature.len() != 128 || !signature.is_ascii() {
-            return Err("发布签名或清单长度无效。");
-        }
-        let mut sig = [0; 64];
-        for (i, b) in sig.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&signature[i * 2..i * 2 + 2], 16)
-                .map_err(|_| "发布签名无效。")?;
-        }
-        UnparsedPublicKey::new(&ED25519, public)
-            .verify(index.as_bytes(), &sig)
-            .map_err(|_| "发布签名无效。")?;
+        let sig = verify_signed(&index, &signature, public)?;
         let release: Release = serde_json::from_str(&index).map_err(|_| "发布清单格式错误。")?;
         if release.id != id
             || release.platform != std::env::consts::OS
