@@ -67,11 +67,11 @@ with tempfile.TemporaryDirectory(dir=build.parent) as d:
         assert user.SendMessageW(listing,0x1004,0,0)==13
         for i,uid in enumerate(sorted(names)):
             if i:user.SendMessageW(listing,0x100,0x28,0)
-            wait(lambda:field(dlg,32)==uid and field(dlg,13)==names[uid]['metadata']['distribution.ed25519'])
+            wait(lambda:field(dlg,32)==uid and field(dlg,19)==names[uid]['metadata']['distribution.source'])
             spec=names[uid]
             assert field(dlg,17)==spec['name']
             assert field(dlg,19)==spec['metadata']['distribution.source']
-            assert field(dlg,13)==spec['metadata']['distribution.ed25519']
+            assert not user.GetDlgItem(dlg,13)
         call(proc,4,4)
         assert proc.wait(8)==0
         # Windows may briefly hold image mappings after the processes have exited.
@@ -83,4 +83,4 @@ with tempfile.TemporaryDirectory(dir=build.parent) as d:
                 except PermissionError:
                     return False
             wait(released)
-        print('PASS 13 randomized IDs including updater; 12 identical names; all selected sources and keys matched')
+        print('PASS 13 randomized IDs including updater; 12 identical names; all selected sources matched without key fields')

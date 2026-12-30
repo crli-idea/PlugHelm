@@ -18,7 +18,7 @@ fn main() -> Result<(), dialog_layout::Error> {
             ),
             row(
                 4,
-                [button(28, "添加来源…").grow(), button(11, "刷新").grow()],
+                [button(28, "添加插件…").grow(), button(11, "刷新").grow()],
             ),
         ],
     );
@@ -26,7 +26,7 @@ fn main() -> Result<(), dialog_layout::Error> {
         row(4, [label(17, "").grow(), field(Right, 30).width(64)]),
         row(
             4,
-            [label(31, "应用 ID").width(35), field(TextBox, 29).grow()],
+            [label(31, "应用 ID").width(35), field(ComboBox, 29).grow()],
         )
         .hidden(),
     ]);
@@ -35,14 +35,14 @@ fn main() -> Result<(), dialog_layout::Error> {
             4,
             [
                 row(4, [label(33, "来源").width(26), label(19, "").grow()]),
-                row(4, [label(34, "签名").width(26), label(27, "").grow()]),
+                row(4, [label(34, "格式").width(26), label(27, "").grow()]),
             ],
         ),
         column(
             4,
             [
                 row(4, [label(25, "地址").width(26), field(TextBox, 12).grow()]),
-                row(4, [label(26, "公钥").width(26), field(TextBox, 13).grow()]),
+                row(4, [label(26, "支持 GitHub 仓库链接或本地目录").grow()]),
             ],
         )
         .hidden(),

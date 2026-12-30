@@ -15,14 +15,40 @@ pub struct Source {
     pub interval_hours: u32,
     pub automatic: bool,
 }
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 96
+        && simple(id)
+        && !id.contains("..")
+        && id.to_lowercase() == id
+        && id.contains('.')
+}
+
+/// Accept repository links only. Never forward user input as a URL or a release path.
+pub fn address(input: &str) -> Result<String> {
+    let input = input.trim();
+    let repo = input
+        .strip_prefix("https://github.com/")
+        .or_else(|| input.strip_prefix("git@github.com:"))
+        .or_else(|| input.strip_prefix("github:"));
+    if let Some(repo) = repo {
+        let repo = repo.strip_suffix('/').unwrap_or(repo);
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        if let Some((owner, name)) = repo.split_once('/')
+            && simple(owner)
+            && !owner.contains('.')
+            && simple(name)
+        {
+            return Ok(format!("github:{repo}"));
+        }
+    } else if Path::new(input).is_absolute() && !input.starts_with(['\\', '/']) {
+        return Ok(input.to_owned());
+    }
+    Err("请粘贴 GitHub 仓库主页链接或填写本地绝对路径。")
+}
+
 impl Source {
     pub fn validate(&self, id: &str) -> Result<()> {
-        if id.len() > 96
-            || !simple(id)
-            || id.contains("..")
-            || id.to_lowercase() != id
-            || !id.contains('.')
-        {
+        if !valid_id(id) {
             return Err("请输入有效的应用 ID。");
         }
         if self.interval_hours > 720 || (self.automatic && self.interval_hours == 0) {
@@ -31,17 +57,8 @@ impl Source {
         if self.source.is_empty() && self.public_key.is_empty() {
             return Ok(());
         }
-        if let Some(repo) = self.source.strip_prefix("github:") {
-            if !repo
-                .split_once('/')
-                .is_some_and(|(owner, name)| simple(owner) && simple(name))
-            {
-                return Err("仓库格式：github:所有者/仓库名");
-            }
-        } else if !Path::new(&self.source).is_absolute() || self.source.starts_with(['\\', '/']) {
-            return Err("请填写本地绝对路径或 github:所有者/仓库名。");
-        }
-        if !self.public_key.is_empty() || !self.source.starts_with("github:") {
+        address(&self.source)?;
+        if !self.public_key.is_empty() {
             key(&self.public_key)?;
         }
         Ok(())
@@ -100,7 +117,14 @@ impl Settings {
             if self.sources.get(id).is_some_and(|s| !s.source.is_empty()) || !next.source.is_empty()
             {
                 entry.set("source", next.source.as_str());
-                entry.set("public_key", next.public_key.as_str());
+                if !next.public_key.is_empty()
+                    || self
+                        .sources
+                        .get(id)
+                        .is_some_and(|s| !s.public_key.is_empty())
+                {
+                    entry.set("public_key", next.public_key.as_str());
+                }
             }
             entry.set("interval_hours", next.interval_hours as i64);
             entry.set("automatic", next.automatic);
@@ -140,5 +164,31 @@ impl Settings {
         self.text = text;
         self.sources = expected;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address;
+    #[test]
+    fn repository_links_are_not_arbitrary_download_urls() {
+        for url in [
+            "https://github.com/org/my.app/",
+            "git@github.com:org/my.app.git",
+            "https://github.com/org/my.app.git",
+            "github:org/my.app",
+        ] {
+            assert_eq!(address(url).unwrap(), "github:org/my.app");
+        }
+        for url in [
+            "http://github.com/org/app",
+            "https://github.com.other/org/app",
+            "https://github.com/org/app?x=1",
+            "https://github.com/org/app/releases",
+            "github:../app",
+            "https://github.com/org/%2f",
+        ] {
+            assert!(address(url).is_err());
+        }
     }
 }

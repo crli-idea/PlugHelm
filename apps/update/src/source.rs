@@ -1,4 +1,7 @@
-use crate::{Result, settings::Source};
+use crate::{
+    Result,
+    settings::{Source, address, valid_id},
+};
 use reqwest::blocking::Client;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
@@ -63,6 +66,7 @@ fn capped(stream: impl Read, limit: u64) -> Result<Vec<u8>> {
 }
 impl Storage {
     pub(crate) fn open(source: &str, tag: Option<&str>) -> Result<Self> {
+        let source = address(source)?;
         if let Some(repo) = source.strip_prefix("github:") {
             let http = Client::builder()
                 .user_agent("PlugHelm-Update/1")
@@ -132,11 +136,20 @@ pub(crate) fn verify_signed(index: &str, signature: &str, public: [u8; 32]) -> R
     Ok(sig)
 }
 
+#[path = "ordinary.rs"]
+mod ordinary;
+
+enum Package {
+    Signed {
+        index: String,
+        signature: [u8; 64],
+        storage: Storage,
+    },
+    Ordinary(Vec<u8>),
+}
 pub struct Candidate {
-    index: String,
-    signature: [u8; 64],
+    package: Package,
     pub release: Release,
-    storage: Storage,
 }
 struct Feed {
     storage: Storage,
@@ -155,10 +168,13 @@ pub(crate) struct Batch(BTreeMap<String, Result<Feed>>);
 impl Batch {
     pub fn fetch(&mut self, id: &str, cfg: &Source) -> Result<Candidate> {
         cfg.validate(id)?;
+        if cfg.public_key.is_empty() {
+            return ordinary::find(&cfg.source, id);
+        }
         let public = key(&cfg.public_key)?;
         let feed = self
             .0
-            .entry(cfg.source.clone())
+            .entry(address(&cfg.source)?)
             .or_insert_with(|| Feed::open(&cfg.source, None))
             .as_ref()
             .map_err(|e| *e)?;
@@ -195,17 +211,33 @@ impl Candidate {
         }
         Ok(Self {
             release,
-            storage: feed.storage.clone(),
-            index,
-            signature: sig,
+            package: Package::Signed {
+                storage: feed.storage.clone(),
+                index,
+                signature: sig,
+            },
         })
     }
     pub fn stage(&self, data: &Path, stopping: &std::sync::atomic::AtomicBool) -> Result<()> {
-        let blob = self
-            .storage
-            .read(&format!("{}.zip", self.release.id), 129 * 1024 * 1024)?;
+        let bytes;
+        let blob = match &self.package {
+            Package::Signed { storage, .. } => {
+                bytes = storage.read(&format!("{}.zip", self.release.id), 129 * 1024 * 1024)?;
+                &bytes
+            }
+            Package::Ordinary(blob) => blob,
+        };
+        self.validate_zip(blob, Some((data, stopping)))
+    }
+    fn validate_zip(
+        &self,
+        blob: &[u8],
+        target: Option<(&Path, &std::sync::atomic::AtomicBool)>,
+    ) -> Result<()> {
         let mut zip = zip::ZipArchive::new(Cursor::new(blob)).map_err(|_| "ZIP 格式错误。")?;
-        if zip.len() != self.release.files.len() + 2 {
+        if matches!(self.package, Package::Signed { .. })
+            && zip.len() != self.release.files.len() + 2
+        {
             return Err("ZIP 文件表不匹配。");
         }
         let mut read = |name: &str, limit| {
@@ -215,36 +247,49 @@ impl Candidate {
             }
             capped(file, limit)
         };
-        if read("release.json", 65536)? != self.index.as_bytes()
-            || read("release.sig", 64)? != self.signature
-        {
-            return Err("ZIP 与索引不一致，请重新检查更新。");
-        }
-        let out = data.join("outbox");
-        let package = out.join(&self.release.id);
-        for dir in [data, &out, &package] {
-            if !dir.exists() {
-                fs::create_dir(dir).map_err(|_| "无法创建候选目录。")?;
+        let prefix = match &self.package {
+            Package::Signed {
+                index, signature, ..
+            } => {
+                if read("release.json", 65536)? != index.as_bytes()
+                    || read("release.sig", 64)? != *signature
+                {
+                    return Err("ZIP 与索引不一致，请重新检查更新。");
+                }
+                "app/"
             }
-            if !dir
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_dir() && !m.is_symlink())
-                || dir.canonicalize().ok().as_deref() != Some(dir)
-            {
-                return Err("候选目录不能使用链接。");
+            Package::Ordinary(_) => "",
+        };
+        let package = if let Some((data, _)) = target {
+            let out = data.join("outbox");
+            let package = out.join(&self.release.id);
+            for dir in [data, &out, &package] {
+                if !dir.exists() {
+                    fs::create_dir(dir).map_err(|_| "无法创建候选目录。")?;
+                }
+                if !dir
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+                    || dir.canonicalize().ok().as_deref() != Some(dir)
+                {
+                    return Err("候选目录不能使用链接。");
+                }
             }
-        }
-        for file in fs::read_dir(&package).map_err(|_| "无法读取候选目录。")? {
-            fs::remove_file(file.map_err(|_| "无法读取候选文件。")?.path())
-                .map_err(|_| "无法清理旧候选。")?;
-        }
+            for file in fs::read_dir(&package).map_err(|_| "无法读取候选目录。")? {
+                fs::remove_file(file.map_err(|_| "无法读取候选文件。")?.path())
+                    .map_err(|_| "无法清理旧候选。")?;
+            }
+            Some(package)
+        } else {
+            None
+        };
         let mut left = 128 * 1024 * 1024;
         for (name, hash) in &self.release.files {
-            if stopping.load(std::sync::atomic::Ordering::Acquire) {
+            if target.is_some_and(|(_, stop)| stop.load(std::sync::atomic::Ordering::Acquire)) {
                 return Err("已停止。");
             }
             let bytes = read(
-                &format!("app/{name}"),
+                &format!("{prefix}{name}"),
                 if name == "plugin.yml" {
                     left.min(65536)
                 } else {
@@ -269,13 +314,88 @@ impl Candidate {
                     return Err("应用清单与发布内容不一致。");
                 }
             }
-            fs::File::create_new(package.join(name))
-                .and_then(|mut f| {
-                    f.write_all(&bytes)?;
-                    f.sync_all()
-                })
-                .map_err(|_| "候选文件写入失败。")?;
+            if let Some(package) = &package {
+                fs::File::create_new(package.join(name))
+                    .and_then(|mut f| {
+                        f.write_all(&bytes)?;
+                        f.sync_all()
+                    })
+                    .map_err(|_| "候选文件写入失败。")?;
+            }
         }
         Ok(())
     }
+}
+
+/// First contact trusts the repository chosen by the user, never a changed key.
+pub(crate) enum Discovery {
+    Choices(Vec<String>),
+    Verified(String),
+}
+pub(crate) fn discover(source: &str, id: &str, pinned: Option<&str>) -> Result<Discovery> {
+    let source = address(source)?;
+    // An existing signed source never falls back on signature failure.
+    if pinned.is_none() {
+        let ids = ordinary::list(&source)?;
+        if !ids.is_empty() {
+            if id.is_empty() {
+                return Ok(Discovery::Choices(ids));
+            }
+            if !ids.iter().any(|i| i == id) {
+                return Err("请重新读取仓库并选择插件。");
+            }
+            return Ok(Discovery::Verified(String::new()));
+        }
+    }
+    let feed = Feed::open(&source, None)?;
+    if id.is_empty() {
+        if feed.catalog.len() > 512 {
+            return Err("仓库中的应用过多。");
+        }
+        let choices: Vec<_> = feed
+            .catalog
+            .iter()
+            .filter_map(|(id, s)| {
+                let release: Release = serde_json::from_str(&s.manifest).ok()?;
+                (valid_id(id)
+                    && release.platform == std::env::consts::OS
+                    && release.id == *id
+                    && release.files.contains_key("plugin.yml"))
+                .then(|| id.clone())
+            })
+            .collect();
+        if choices.is_empty() {
+            return Err("没有适用的 Windows 插件。");
+        }
+        return Ok(Discovery::Choices(choices));
+    }
+    if !valid_id(id) || !feed.catalog.contains_key(id) {
+        return Err("请重新读取仓库并选择插件。");
+    }
+    let blob = feed.storage.read(&format!("{id}.zip"), 129 * 1024 * 1024)?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(&blob)).map_err(|_| "ZIP 格式错误。")?;
+    let spec: serde_json::Value = serde_yaml_ng::from_slice(&capped(
+        zip.by_name("app/plugin.yml")
+            .map_err(|_| "缺少应用清单。")?,
+        65536,
+    )?)
+    .map_err(|_| "清单无效。")?;
+    let meta = &spec["metadata"];
+    let public = meta["distribution.ed25519"]
+        .as_str()
+        .ok_or("发行包缺少签名信息。")?;
+    let declared = address(
+        meta["distribution.source"]
+            .as_str()
+            .ok_or("缺少仓库声明。")?,
+    )?;
+    if !source.eq_ignore_ascii_case(&declared) {
+        return Err("发布仓库与插件声明不一致。");
+    }
+    if pinned.is_some_and(|k| !k.eq_ignore_ascii_case(public)) {
+        return Err("仓库签名密钥已变化，未添加。");
+    }
+    let candidate = Candidate::verify(id, key(public)?, &feed)?;
+    candidate.validate_zip(&blob, None)?;
+    Ok(Discovery::Verified(public.into()))
 }

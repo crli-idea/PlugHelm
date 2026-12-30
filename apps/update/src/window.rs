@@ -1,7 +1,8 @@
 use crate::{
     Reports, Result, resize,
-    service::{Job, Session, Work},
-    settings::{Settings, Source},
+    service::{Job, Lookup, Session, Work},
+    settings::{Settings, Source, address},
+    source::Discovery,
 };
 use std::{
     path::PathBuf,
@@ -18,6 +19,12 @@ pub const CLOSE: u32 = WM_APP + 2;
 pub const RESULT: u32 = WM_APP + 3;
 const CLICK: u32 = WM_APP + 4;
 const DEFAULTS: u32 = WM_APP + 5;
+const FOUND: u32 = WM_APP + 6;
+struct Search {
+    source: String,
+    id: String,
+    rx: mpsc::Receiver<Result<Discovery>>,
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     unsafe {
         if resize::needs_default(m, w) {
@@ -97,6 +104,7 @@ struct View {
     apps: std::collections::BTreeMap<String, crate::service::App>,
     selected: String,
     confirm: Option<(usize, String)>,
+    search: Option<Search>,
 }
 impl View {
     fn text(&self, id: i32) -> String {
@@ -113,7 +121,28 @@ impl View {
         self.confirm = None;
         self.selected = id;
         let adding = self.selected.is_empty();
+        self.search = None;
+        unsafe {
+            SendMessageW(GetDlgItem(self.h, 29), CB_RESETCONTENT, 0, 0);
+        }
         self.set(29, "");
+        self.set(
+            20,
+            if adding {
+                "读取仓库"
+            } else {
+                "检查更新"
+            },
+        );
+        self.set(16, if adding { "添加" } else { "保存设置" });
+        unsafe {
+            ShowWindow(
+                GetDlgItem(self.h, 24),
+                if adding { SW_HIDE } else { SW_SHOWNA },
+            );
+        }
+        self.set(25, if adding { "仓库" } else { "地址" });
+        self.set(31, if adding { "插件" } else { "应用 ID" });
         unsafe {
             for i in [17, 30, 29, 31] {
                 ShowWindow(
@@ -125,12 +154,10 @@ impl View {
                     },
                 );
             }
-            for i in [20, 21] {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
-                    GetDlgItem(self.h, i),
-                    (!adding).into(),
-                );
-            }
+            ShowWindow(
+                GetDlgItem(self.h, 21),
+                if adding { SW_HIDE } else { SW_SHOWNA },
+            );
         }
         let cfg = self
             .cfg
@@ -140,10 +167,10 @@ impl View {
             .unwrap_or_default();
         let default = self.apps.get(&self.selected).and_then(|a| a.declared());
         let platform = self.apps.get(&self.selected).is_some_and(|a| a.platform());
-        let custom = adding || (!platform && !cfg.source.is_empty());
+        let custom = !adding && !platform && !cfg.source.is_empty();
         unsafe {
             for i in [14, 15, 16, 22, 23, 24] {
-                let enabled = !platform && (!adding || i <= 16);
+                let enabled = !platform && (!adding || !matches!(i, 22 | 23));
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
                     GetDlgItem(self.h, i),
                     enabled.into(),
@@ -156,7 +183,6 @@ impl View {
             cfg.resolve(self.apps.get(&self.selected))
         };
         self.set(12, &display.source);
-        self.set(13, &display.public_key);
         self.set(
             19,
             default
@@ -165,10 +191,12 @@ impl View {
         );
         self.set(
             27,
-            match default {
-                Some(s) if s.public_key.is_empty() => "未提供验证公钥",
-                Some(_) => "安装前自动验证签名",
-                None => "请指定可信的更新来源",
+            if display.source.is_empty() {
+                "未指定来源"
+            } else if display.public_key.is_empty() {
+                "普通 ZIP"
+            } else {
+                "签名包"
             },
         );
         unsafe {
@@ -207,7 +235,7 @@ impl View {
     }
     fn result(&self) {
         if self.selected.is_empty() {
-            self.set(18, "输入应用 ID 和可信来源，保存后即可安装。");
+            self.set(18, "粘贴仓库链接或目录，点击「读取仓库」。");
             return;
         }
         let history = self.reports.messages.lock().unwrap();
@@ -359,9 +387,9 @@ impl View {
         unsafe { IsDlgButtonChecked(self.h, 24) == BST_CHECKED }
     }
     fn source_mode(&self) {
-        let custom = self.custom();
-        for id in [12, 13, 25, 26, 19, 27, 33, 34] {
-            let visible = custom == matches!(id, 12 | 13 | 25 | 26);
+        let custom = self.selected.is_empty() || self.custom();
+        for id in [12, 25, 26, 19, 27, 33, 34] {
+            let visible = custom == matches!(id, 12 | 25 | 26);
             unsafe {
                 ShowWindow(
                     GetDlgItem(self.h, id),
@@ -373,13 +401,97 @@ impl View {
     fn draft(&self) -> Result<Source> {
         let custom = self.custom();
         Ok(Source {
-            source: if custom { self.text(12) } else { String::new() },
-            public_key: if custom { self.text(13) } else { String::new() },
+            source: if custom || self.selected.is_empty() {
+                address(&self.text(12))?
+            } else {
+                String::new()
+            },
+            public_key: if custom {
+                self.cfg
+                    .sources
+                    .get(&self.selected)
+                    .cloned()
+                    .unwrap_or_default()
+                    .resolve(self.apps.get(&self.selected))
+                    .public_key
+            } else {
+                String::new()
+            },
             interval_hours: self.text(14).parse().map_err(|_| "检查周期应为整数。")?,
             automatic: unsafe { IsDlgButtonChecked(self.h, 15) == BST_CHECKED },
         })
     }
 
+    fn lookup(&mut self, id: String) -> Result<()> {
+        let source = address(&self.text(12))?;
+        let (tx, rx) = mpsc::channel();
+        let reports = self.reports.clone();
+        self.tx
+            .try_send(Work::Lookup(Lookup {
+                source: source.clone(),
+                id: id.clone(),
+                done: Box::new(move |result| {
+                    if tx.send(result).is_ok() {
+                        reports.post(FOUND);
+                    }
+                }),
+            }))
+            .map_err(|_| "任务队列繁忙。")?;
+        self.search = Some(Search { source, id, rx });
+        self.set(18, "正在读取发布信息…");
+        Ok(())
+    }
+    fn found(&mut self) -> Result<()> {
+        let Some(q) = self.search.as_ref() else {
+            return Ok(());
+        };
+        let Ok(reply) = q.rx.try_recv() else {
+            return Ok(());
+        };
+        let q = self.search.take().unwrap();
+        if !self.selected.is_empty()
+            || self.custom()
+            || address(&self.text(12))? != q.source
+            || (!q.id.is_empty() && self.text(29) != q.id)
+        {
+            return Err("输入已变化，请重新读取。");
+        }
+        match reply? {
+            Discovery::Choices(ids) => {
+                let list = unsafe { GetDlgItem(self.h, 29) };
+                let mut count = 0;
+                unsafe {
+                    SendMessageW(list, CB_RESETCONTENT, 0, 0);
+                    for id in ids.iter().filter(|i| !self.ids.contains(i)) {
+                        SendMessageW(list, CB_ADDSTRING, 0, wide(id).as_ptr() as _);
+                        count += 1;
+                    }
+                    if count == 0 {
+                        return Err("该仓库里的插件都已添加。");
+                    }
+                    SendMessageW(list, CB_SETCURSEL, 0, 0);
+                }
+                self.set(18, &format!("可添加 {count} 个插件。选好后点击「添加」。"));
+            }
+            Discovery::Verified(public) => {
+                let mut draft = self.draft()?;
+                draft.public_key = public;
+                self.save(q.id, draft)?;
+                self.set(18, "已添加来源。点击「安装应用」提交安装。");
+            }
+        }
+        Ok(())
+    }
+    fn save(&mut self, id: String, draft: Source) -> Result<()> {
+        self.cfg.save(&self.home, &id, draft)?;
+        self.tx
+            .try_send(Work::Reschedule)
+            .map_err(|_| "已保存，任务队列繁忙。")?;
+        self.selected = id;
+        self.refresh()?;
+        self.set(18, "更新设置已保存。");
+        Ok(())
+    }
     fn click(&mut self, w: usize) -> Result<()> {
         let id = if self.selected.is_empty() {
             self.text(29)
@@ -420,11 +532,12 @@ impl View {
                 self.select(String::new())?;
                 unsafe {
                     windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(
-                        self.h, 29,
+                        self.h, 12,
                     ));
                 }
                 return Ok(());
             }
+            20 if self.selected.is_empty() => return self.lookup(String::new()),
             11 => return self.refresh(),
             35..=37 => return self.batch(w),
             24 => {
@@ -432,6 +545,9 @@ impl View {
                 return Ok(());
             }
             _ => {}
+        }
+        if w == 16 && self.selected.is_empty() && !self.custom() && id.is_empty() {
+            return self.lookup(String::new());
         }
         if !self.loaded || id.is_empty() {
             return Err("请刷新并选择应用。");
@@ -441,24 +557,14 @@ impl View {
                 return Err("此应用已在列表中，请选中它修改来源。");
             }
             let draft = self.draft()?;
-            if self.custom() && (draft.source.is_empty() || draft.public_key.is_empty()) {
-                return Err("自定义来源需要发布地址和验证公钥。");
+            if self.selected.is_empty() {
+                return self.lookup(id);
             }
             let effective = draft.resolve(self.apps.get(&id));
             if effective.source.is_empty() {
                 return Err("请使用自定义来源，填写受信任的发布地址。");
             }
-            if effective.automatic && effective.public_key.is_empty() {
-                return Err("自动更新需要已验证的发行公钥。");
-            }
-            self.cfg.save(&self.home, &id, draft)?;
-            self.tx
-                .try_send(Work::Reschedule)
-                .map_err(|_| "已保存，任务队列繁忙。")?;
-            self.selected = id;
-            self.refresh()?;
-            self.set(18, "更新设置已保存。");
-            return Ok(());
+            return self.save(id, draft);
         }
         if id != self.selected {
             return Err("请从列表中选择应用，或为新应用保存来源。");
@@ -531,6 +637,7 @@ pub fn run(
             apps: Default::default(),
             selected: String::new(),
             confirm: None,
+            search: None,
         };
         let mut m = MSG::default();
         if ready.send(()).is_ok() {
@@ -560,7 +667,14 @@ pub fn run(
                     }
                     RESULT if m.hwnd == h && view.confirm.is_none() && IsWindowVisible(h) != 0 => {
                         view.results();
-                        view.result()
+                        if !view.selected.is_empty() {
+                            view.result()
+                        }
+                    }
+                    FOUND if m.hwnd == h && IsWindowVisible(h) != 0 => {
+                        if let Err(e) = view.found() {
+                            view.set(18, e);
+                        }
                     }
                     CLICK if m.hwnd == h && IsWindowVisible(h) != 0 => {
                         if let Err(e) = view.click(m.wParam) {

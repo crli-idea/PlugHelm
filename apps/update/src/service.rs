@@ -1,7 +1,7 @@
 use crate::{
     Result,
     settings::{Settings, Source},
-    source::Batch,
+    source::{Batch, Discovery, discover},
 };
 use semver::Version;
 use serde::Deserialize;
@@ -119,7 +119,13 @@ pub enum Job {
     Remove,
     Schedule,
 }
+pub struct Lookup {
+    pub source: String,
+    pub id: String,
+    pub done: Box<dyn FnOnce(Result<Discovery>) + Send>,
+}
 pub enum Work {
+    Lookup(Lookup),
     One(String, Job),
     Batch {
         install: bool,
@@ -219,7 +225,7 @@ impl Service {
                     return Ok(Report::new(
                         id,
                         &format!("→ {latest}"),
-                        format!("发现版本 {latest}，发布签名有效。"),
+                        format!("发现版本 {latest}。"),
                     ));
                 }
                 let last = self.data.join(format!("{id}.attempt"));
@@ -306,6 +312,24 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
             usize::from(failed)
         };
         match request {
+            Some(Work::Lookup(q)) => {
+                let pins: BTreeSet<_> = apps
+                    .values()
+                    .filter_map(App::declared)
+                    .chain(settings.sources.values().cloned())
+                    .filter(|s| {
+                        !s.public_key.is_empty()
+                            && crate::settings::address(&s.source)
+                                .is_ok_and(|s| s.eq_ignore_ascii_case(&q.source))
+                    })
+                    .map(|s| s.public_key.to_ascii_lowercase())
+                    .collect();
+                (q.done)(if pins.len() > 1 {
+                    Err("同一仓库存在多个签名，请核对来源。")
+                } else {
+                    discover(&q.source, &q.id, pins.first().map(String::as_str))
+                });
+            }
             Some(Work::One(id, job)) => {
                 perform(&id, job);
             }

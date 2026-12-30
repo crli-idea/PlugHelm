@@ -104,13 +104,13 @@ def exercise(build,root):
             if not select:return h,control,click,field
             assert u.SendMessageW(control(10),0x1004,0,0)==2
             u.SendMessageW(control(10),0x100,0x23,0) # End selects test.demo
-            wait(lambda:field(32)==ITEM and field(13)==public)
+            wait(lambda:field(32)==ITEM and field(12)==str(feed))
             assert field(17)=='Test' and field(30)=='运行中'
             assert not u.IsWindowVisible(control(29))
             return h,control,click,field
         h,control,click,field=show()
         assert '启动成功' in field(18),field(18)
-        assert field(19)==str(feed) and not u.IsWindowVisible(control(12)) and not u.IsWindowVisible(control(13))
+        assert field(19)==str(feed) and not u.IsWindowVisible(control(12)) and not control(13)
         assert not u.SendMessageW(control(24),0xf0,0,0)
         assert u.IsWindowVisible(control(19))
         def expect(text):
@@ -177,16 +177,60 @@ def exercise(build,root):
         assert field(14)=='0',(field(14),field(18))
         click(28)
         wait(lambda:u.IsWindowVisible(control(29)))
-        for i,value in [(29,ITEM),(12,str(feed)),(13,public),(14,'0')]:
-            u.SendMessageW(control(i),12,0,value)
+        assert not control(13) and not u.IsWindowVisible(control(24))
+        # A plain release requires neither a key nor a catalog.
+        (feed/'index.json').unlink()
+        with zipfile.ZipFile(feed/'ordinary-2.zip','w') as z:
+            app=json.loads((feed/'plugin.yml').read_bytes())
+            app.pop('metadata')
+            z.writestr('plugin.yml',json.dumps(app))
+            z.write(feed/'a.dll','a.dll')
+        (feed/(ITEM+'.zip')).unlink()
+        policy[ITEM]['revisions'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
+        stop()
+        file.write_text(json.dumps(dict(enabled=policy)))
+        assert not start()
+        h,control,click,field=show(False)
+        click(28)
+        wait(lambda:u.IsWindowVisible(control(29)))
+        u.SendMessageW(control(12),12,0,str(feed))
+        click(20)
+        expect('可添加')
+        assert field(29)==ITEM,field(29)
         click(16)
-        expect('已保存')
+        expect('已添加来源')
+        assert 'public_key' not in config.read_text()
         click(21)
         expect('已排队')
         stop()
         assert start()['version']=='2.0.0'
         stop()
-        print('PASS first run without config, add source and reinstall')
+        app['version']='3.0.0'
+        with zipfile.ZipFile(feed/'ordinary-3.zip','w') as z:
+            z.writestr('plugin.yml',json.dumps(app))
+            z.write(feed/'a.dll','a.dll')
+        policy[ITEM]['revisions'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
+        file.write_text(json.dumps(dict(enabled=policy)))
+        assert start()['version']=='2.0.0'
+        h,control,click,field=show()
+        click(20)
+        expect('同一插件')
+        (feed/'ordinary-2.zip').unlink()
+        click(20)
+        expect('发现版本 3.0.0')
+        click(21)
+        expect('已排队')
+        stop()
+        assert start()['version']=='3.0.0'
+        h,control,click,field=show()
+        click(22)
+        expect('再次点击')
+        click(22)
+        expect('已排队')
+        stop()
+        assert start()['version']=='2.0.0'
+        stop()
+        print('PASS ordinary ZIP: discovery, no key, no index, install, duplicate refusal, upgrade and rollback')
         print('PASS source settings, stale UI prevention, inherited-only DPI, reopen, invalid signature & digest, rollback, upgrade, uninstall')
     finally:
         if proc and proc.poll() is None:

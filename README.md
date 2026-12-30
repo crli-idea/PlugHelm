@@ -6,9 +6,13 @@ PlugHelm 是面向 Windows 和 Linux 的轻量、可组合的本地应用平台�
 
 设计目标是让开发者仅凭公开契约就能交付一个 App，让用户在管理界面里选功能、确认权限、保存组合，无需手改配置或管理进程。具体见[验收场景 A25、A26](docs/acceptance.md#必须通过的场景)。
 
-**当前进度：空 Core 通过 [A01 验收](docs/roadmap.md#验收记录)。** Windows 可通过[系统托盘开发版](apps/launcher/README.md)按需打开[原生管理窗口](apps/control/README.md)，查看应用和调用授权动作。共享 Runtime 已接入[原生常驻子集 v1](docs/protocol.md#原生常驻子集-v1)，仅供可信本地组合验证。[安装与更新](apps/update/README.md)支持签名包离线切换；尚不支持热更新和动态撤权。以下目录包含后续规划。
+**当前进度：空 Core 通过 [A01 验收](docs/roadmap.md#验收记录)。** Windows 可通过[系统托盘开发版](apps/launcher/README.md)按需打开[原生管理窗口](apps/control/README.md)，查看应用和调用授权动作。共享 Runtime 已接入[原生常驻子集 v1](docs/protocol.md#原生常驻子集-v1)，仅供可信本地组合验证。[安装与更新](apps/update/README.md)支持普通 ZIP 与签名包离线切换；尚不支持热更新和动态撤权。以下目录包含后续规划。
 
 Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行 `plughelm.exe --run`。托盘入口和管理窗口都由共享 Runtime 作为普通原生 App 加载。默认单击 P 请求管理视图，右键显示授权菜单；Shift + 右键始终可打开菜单。关窗仅隐藏视图，退出会话才结束后台任务。没有授权清单时不会生成托盘。
+
+## 添加第三方插件
+
+普通插件直接使用 GitHub Release 的 ZIP：根目录放 plugin.yml 和入口 DLL。无需制作索引或密钥。打开「安装与更新 → 添加插件」，粘贴仓库链接或本地目录，点击「读取仓库」，选中插件并添加。安装和启用仍受当前组合的授权控制。见[开发规范](docs/development.md#发布普通插件)。
 
 ## Windows 发行包
 
@@ -17,7 +21,7 @@ Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行
 - 单独下载：PlugHelm-Core-windows-x64.zip 仅含 Manager 和 Runtime。以应用 ID 命名的 ZIP 每个只含一个 App 和签名。index.json 供更新器读取，不需要手动下载。
 - 更新：已有配置不可覆盖。已授权且随包声明来源的应用无需输入仓库或公钥。切换已启用应用仍需授权精确摘要，参见[安装与更新](apps/update/README.md)。
 
-发行组合独立于 Core。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在对应仓库根目录以独立的 tools/sign.py 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
+以下仅适用于官方签名发行，不是第三方插件要求。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在对应仓库根目录以独立的 tools/sign.py 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
 
 ## 构建和体验
 
