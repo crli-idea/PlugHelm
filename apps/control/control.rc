@@ -1,0 +1,6 @@
+#include <windows.h>
+#include <commctrl.h>
+2 24 "control.manifest"
+1 ICON "../../resources/icon.ico"
+
+#include "layout.rc"

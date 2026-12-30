@@ -1,0 +1,17 @@
+id: plughelm.control
+name: 应用管理
+version: "0.3.0"
+metadata:
+  distribution.ed25519: "9324d63aba285ff7778e899ff66521dcfdbd08aca5a659f18d6699823af4ce63"
+  distribution.source: github:crli-idea/PlugHelm
+platform: windows
+mode: resident
+abi: 1
+entry: plughelm_control.dll
+access: [list, probe, call]
+uses: [ui.dpi.v1]
+provides:
+  management.open.v1: show
+actions:
+  settings: 管理窗口设置
+  show: 打开管理窗口

@@ -1,0 +1,55 @@
+# 安装与更新
+
+Windows x64 原生常驻 App。在管理树双击“安装与更新”，选择已授权的应用即可检查。只有手动覆盖来源或添加未安装应用时才勾选“自定义来源”，填写地址和验证公钥并保存。窗口按需创建，关闭隐藏，停止时回收。手动“检查更新”只验证发布索引并比较版本；“安装或更新”重新验证、下载和提交。回滚和卸载需要再次点击同一个按钮。正常退出后提交，下次打开查看真实版本和最近结果。不在运行中替换 DLL，不负责 Core 自身升级。
+
+## 更新源与调度
+
+已授权的应用通过 plugin.yml 的 metadata.distribution.source 和 metadata.distribution.ed25519 提供默认仓库与验证公钥。更新器仅从平台列表获取；自定义值优先，取消自定义并保存即恢复默认。保存周期不复制默认值。config.yml 位于本 App 的 app/ 同级。公开验证密钥必须从可信渠道取得。
+
+~~~yaml
+sources:
+  sample.tool:
+    source: github:owner/repository
+    public_key: "<64 个十六进制字符>"
+    interval_hours: 24
+    automatic: true
+~~~
+
+- source 也可为本地绝对目录。每个源对应一项应用和平台。周期 0 关闭定时任务，1–720 小时开启。启动后首次自动检查，保存后按新间隔计算。没有源不联网。自动更新只处理已安装应用的较新稳定版本；不重试已排队过的同一版本，手动操作仍可重试。检查权限和安装权限分开。
+- GitHub 使用 HTTPS 最新正式发布附件。同一仓库各应用的每个附件都以应用 ID 和英文句点开头，如 sample.tool.release.json、sample.tool.release.sig、sample.tool.plugin.yml 和 sample.tool.tool.dll。本地目录不带 ID 前缀。release.sig 是对 release.json 原始字节的 Ed25519 签名（原始 64 字节），公钥为 32 字节小写十六进制。索引示例：
+
+~~~json
+{"id":"sample.tool","version":"1.2.0","platform":"windows","files":{"plugin.yml":"<sha256>","tool.dll":"<sha256>"}}
+~~~
+
+- 最多 64 个文件、合计 128 MiB，文件名限 ASCII 字母数字、点、下划线和横线。SHA-256 用小写十六进制。清单 ID、语义版本、ABI、平台、入口逐项复核。私钥不进入客户端。下载校验使用 reqwest、系统 TLS、ring 和 sha2，均只由本 App 引入。离线验证样例见 [test/check.py](test/check.py)。
+
+## 平台授权
+
+本 App 没有平台配置写入权。按[公开契约](../../docs/protocol.md#可选离线包修订实例上下文-v1)在隔离组合中声明授权；示例中的路径相对 plugins，所有摘要都需要真实值。
+
+~~~yaml
+enabled:
+  plughelm.update:
+    manifest: "<清单摘要>"
+    module: "<模块摘要>"
+    access: [list, call, revise]
+    bindings: {ui.dpi.v1: sample.preferences}
+    targets: {sample.tool: "Tools/tool"}
+  sample.tool:
+    manifest: "<当前清单摘要>"
+    module: "<当前入口摘要>"
+    revisions: ["<允许的新版清单摘要>/<允许的新版入口摘要>"]
+~~~
+
+调用方须另外获准调用本 App 的 settings 或 check。没有 targets 授权仍可检查来源。签名有效也不会绕过版本授权。新安装且没有 enabled 条目的目标维持禁用。已启用目标变更需保留希望回滚的旧摘要对。Manager 在正常退出后重新核对权限及包文件，只切换 app/。启动失败的候选在下一次启动前还原。断连、清理失败不提交。恢复记录、业务配置和个人数据不随卸载删除。
+
+## 验证
+
+~~~powershell
+cargo build --manifest-path apps/update/Cargo.toml --release --locked
+python -B apps/update/test/check.py <包含独立构建的Manager、Runtime和更新DLL的目录>
+python -B test/revisions.py <Core产物目录>
+~~~
+
+Windows 需要 Rust、Windows 资源编译器。测试还使用 Python、PyYAML、cryptography 和 C 编译器。仅用生成的短期测试密钥和临时目标，不要求 GitHub 发布或个人配置。

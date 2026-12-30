@@ -1,0 +1,297 @@
+use crate::{
+    Result,
+    settings::{Settings, Source},
+    source::Candidate,
+};
+use semver::Version;
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Session {
+    token: u64,
+    request: unsafe extern "C" fn(u64, u32, *const u8, usize, *mut u8, usize) -> isize,
+}
+impl Session {
+    fn request(&self, op: u32, input: &str) -> Result<Vec<u8>> {
+        let mut v = vec![0; 65536];
+        let n = unsafe {
+            (self.request)(
+                self.token,
+                op,
+                input.as_ptr(),
+                input.len(),
+                v.as_mut_ptr(),
+                v.len(),
+            )
+        };
+        match n {
+            0..=65536 => {
+                v.truncate(n as usize);
+                Ok(v)
+            }
+            -2 => Err("目标或候选版本未获平台授权。"),
+            -4 => Err("没有可用的回滚包。"),
+            -3 => Err("目标正忙或已有排队任务。"),
+            _ => Err("请求失败，请检查会话和授权。"),
+        }
+    }
+    pub fn outcome(&self, id: &str) -> &'static str {
+        let body = serde_json::json!({"id":id,"current":"","operation":"status"});
+        match self.request(10, &body.to_string()).as_deref() {
+            Ok(b"ready") => "上次变更已生效，应用启动成功。",
+            Ok(b"applied") => "上次离线包变更已完成。",
+            Ok(b"failed") => "新版未能启动。下次启动时恢复旧包。",
+            Ok(b"restored") => "上次变更异常，已恢复原包。请手动检查新版。",
+            Ok(b"trial") => "新包等待启动验证。",
+            Ok(b"rejected") => "上次变更未完成，请检查应用状态、目标路径与授权。",
+            _ => "正常退出后处理变更，保留个人配置和数据。",
+        }
+    }
+    pub fn dpi(self) -> Option<i32> {
+        let v = self.request(9, "@ui.dpi.v1").ok()?;
+        std::str::from_utf8(&v).ok()?.parse().ok()
+    }
+    pub fn list(self) -> Result<Vec<App>> {
+        serde_json::from_slice(&self.request(1, "")?).map_err(|_| "无法读取应用列表。")
+    }
+}
+
+#[derive(Deserialize)]
+pub struct App {
+    #[serde(default)]
+    metadata: BTreeMap<String, String>,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub status: String,
+}
+impl App {
+    pub fn declared(&self) -> Option<Source> {
+        let source = self.metadata.get("distribution.source")?;
+        let cfg = Source {
+            source: source.clone(),
+            public_key: self
+                .metadata
+                .get("distribution.ed25519")
+                .cloned()
+                .unwrap_or_default(),
+            ..Source::default()
+        };
+        cfg.validate(&self.id).ok()?;
+        Some(cfg)
+    }
+}
+impl Source {
+    pub fn resolve(&self, app: Option<&App>) -> Self {
+        if self.source.is_empty()
+            && let Some(mut source) = app.and_then(App::declared)
+        {
+            source.interval_hours = self.interval_hours;
+            source.automatic = self.automatic;
+            source
+        } else {
+            self.clone()
+        }
+    }
+}
+pub enum Job {
+    Check,
+    Install,
+    Rollback,
+    Remove,
+    Schedule,
+}
+pub struct Work {
+    pub id: String,
+    pub job: Job,
+}
+pub struct Report {
+    pub id: String,
+    pub message: String,
+}
+pub static STOP: AtomicBool = AtomicBool::new(false);
+struct Service {
+    session: Session,
+    data: PathBuf,
+    pending: BTreeSet<String>,
+}
+impl Service {
+    fn execute(
+        &mut self,
+        id: &str,
+        job: Job,
+        cfg: Option<&Source>,
+        app: Option<&App>,
+    ) -> Result<String> {
+        if self.pending.contains(id) {
+            return Err("已排队，正常退出后切换，重启后核对结果。");
+        }
+        if STOP.load(Ordering::Acquire) {
+            return Err("已停止。");
+        }
+        let current = app.map_or("", |a| a.version.as_str());
+        if app.is_some_and(|a| {
+            !matches!(
+                a.status.as_str(),
+                "ready" | "disabled" | "failed" | "restart"
+            )
+        }) {
+            return Err("目标冲突或未通过平台验证。");
+        }
+        let mut files = BTreeMap::new();
+        let mut attempt = None;
+        let operation = match job {
+            Job::Remove if app.is_none() => return Err("未安装此应用。"),
+            Job::Remove => "remove",
+            Job::Rollback => "rollback",
+            _ => {
+                let resolved = cfg.cloned().unwrap_or_default().resolve(app);
+                if resolved.source.is_empty() {
+                    return Err("此应用未声明更新来源。");
+                }
+                let candidate = Candidate::fetch(id, &resolved)?;
+                let latest = &candidate.release.version;
+                let version =
+                    |v: &str| Version::parse(v).map_err(|_| "版本应使用主版本.次版本.修订号。");
+                let new = version(latest)?;
+                if !current.is_empty() && new.cmp_precedence(&version(current)?).is_le() {
+                    return Ok(format!("当前 {current}，未发现更新。"));
+                }
+                if matches!(job, Job::Check)
+                    || matches!(job, Job::Schedule)
+                        && (!resolved.automatic || app.is_none() || !new.pre.is_empty())
+                {
+                    return Ok(format!("发现版本 {latest}，发布签名有效。"));
+                }
+                let last = self.data.join(format!("{id}.attempt"));
+                if matches!(job, Job::Schedule)
+                    && std::fs::read_to_string(&last).is_ok_and(|s| s == *latest)
+                {
+                    return Ok(format!("版本 {latest} 已尝试过，未重复更新。请手动检查。"));
+                }
+                candidate.stage(&self.data, &STOP)?;
+                if matches!(job, Job::Schedule)
+                    && Settings::load(self.data.parent().unwrap())?.sources.get(id) != cfg
+                {
+                    return Err("检查期间来源配置已变化，未提交。");
+                }
+                attempt = Some((last, latest.clone()));
+                files = candidate.release.files;
+                "replace"
+            }
+        };
+        let body =
+            serde_json::json!({"id":id,"current":current,"operation":operation,"files":files});
+        self.session.request(10, &body.to_string())?;
+        if let Some((path, v)) = attempt {
+            let _ = std::fs::write(path, v);
+        }
+        self.pending.insert(id.to_string());
+        Ok("已排队。正常退出后处理，重启后核对版本和状态。".into())
+    }
+}
+pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: impl Fn(Report)) {
+    let home = data.parent().unwrap().to_owned();
+    let mut service = Service {
+        session,
+        data,
+        pending: BTreeSet::new(),
+    };
+    let mut due = BTreeMap::new();
+    let mut wait = Duration::from_secs(2);
+    while !STOP.load(Ordering::Acquire) {
+        let request = match rx.recv_timeout(wait) {
+            Ok(job) => Some(job),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+        };
+        wait = Duration::from_secs(3600);
+        if STOP.load(Ordering::Acquire) {
+            break;
+        }
+        let settings = match Settings::load(&home) {
+            Ok(s) => s,
+            Err(e) => {
+                report(Report {
+                    id: String::new(),
+                    message: e.into(),
+                });
+                continue;
+            }
+        };
+        let apps = match session.list() {
+            Ok(items) => items
+                .into_iter()
+                .map(|a| (a.id.clone(), a))
+                .collect::<BTreeMap<_, _>>(),
+            Err(e) => {
+                report(Report {
+                    id: String::new(),
+                    message: e.into(),
+                });
+                continue;
+            }
+        };
+        let mut perform = |id: &str, job| {
+            let result = service
+                .execute(id, job, settings.sources.get(id), apps.get(id))
+                .unwrap_or_else(String::from);
+            report(Report {
+                id: id.into(),
+                message: result,
+            });
+        };
+        if let Some(Work { id, job }) = request {
+            if id.is_empty() {
+                if matches!(job, Job::Check) {
+                    let mut ids: BTreeSet<_> = settings.sources.keys().collect();
+                    ids.extend(
+                        apps.values()
+                            .filter(|a| a.declared().is_some())
+                            .map(|a| &a.id),
+                    );
+                    if ids.is_empty() {
+                        report(Report {
+                            id,
+                            message: "尚未配置更新来源。".into(),
+                        });
+                    }
+                    for name in ids {
+                        perform(name, Job::Check);
+                    }
+                } else {
+                    due.clear();
+                    for (name, cfg) in &settings.sources {
+                        due.insert(
+                            name.clone(),
+                            Instant::now() + Duration::from_secs(cfg.interval_hours as u64 * 3600),
+                        );
+                    }
+                }
+            } else {
+                perform(&id, job);
+            }
+        }
+        for (id, cfg) in &settings.sources {
+            if cfg.interval_hours == 0 || STOP.load(Ordering::Acquire) {
+                continue;
+            }
+            let at = due.entry(id.clone()).or_insert_with(Instant::now);
+            if *at <= Instant::now() {
+                perform(id, Job::Schedule);
+                *at = Instant::now() + Duration::from_secs(cfg.interval_hours as u64 * 3600);
+            }
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+    }
+}

@@ -1,75 +1,48 @@
 # PlugHelm
 
-PlugHelm 是用 Rust 编写的轻量插件管理器，支持 Windows 和 Linux。每个插件独立构建、运行在单独的进程中，通过标准输入输出交换逐行 JSON 消息。插件可用任意语言编写。
+PlugHelm 是面向 Windows 和 Linux 的轻量、可组合的本地应用平台。**开发者写好一个小功能，用户就能把它和其他功能组合成自己需要的软件。**
 
-[管理器](manager/src/main.rs) 负责发现、启停、消息分发和配置提交。它可以零插件运行，默认没有界面。直接运行 `plughelm` 列出插件后退出，使用 `plughelm serve` 启动管理会话。
+例如，把定时截图和文件同步加入「科研办公」，再把同一个文件同步实例加入「远程办公」。结束科研办公时，截图停止，远程办公需要的同步仍在运行。
 
-## 仓库分工
+设计目标是让开发者仅凭公开契约就能交付一个 App，让用户在管理界面里选功能、确认权限、保存组合，无需手改配置或管理进程。具体见[验收场景 A25、A26](docs/acceptance.md#必须通过的场景)。
 
-本仓库维护管理器、[公开协议](docs/protocol.md)、可选的 [Rust 通信库](libs/peer/README.md) 和通用测试。业务插件及其界面、资源、测试在 [TrayGroups](https://github.com/crli-idea/TrayGroups) 和 [ICTP2P](https://github.com/crli-idea/ICTP2P) 等独立仓库开发。两边独立构建和发布，运行时只通过公开协议交互。
+**当前进度：空 Core 通过 [A01 验收](docs/roadmap.md#验收记录)。** Windows 可通过[系统托盘开发版](apps/launcher/README.md)按需打开[原生管理窗口](apps/control/README.md)，查看应用和调用授权动作。共享 Runtime 已接入[原生常驻子集 v1](docs/protocol.md#原生常驻子集-v1)，仅供可信本地组合验证。[安装与更新](apps/update/README.md)支持签名包离线切换；尚不支持热更新和动态撤权。以下目录包含后续规划。
 
-开发时可将插件仓库检出到 [plugins/](plugins/README.md) 下，例如 `plugins/TrayGroups/tray/test/`。这是独立 Git 仓库，管理器构建不依赖其存在。统一规范见 [docs/](docs/development.md)。
+Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行 `plughelm.exe --run`。托盘入口和管理窗口都由共享 Runtime 作为普通原生 App 加载。默认单击 P 请求管理视图，右键显示授权菜单；Shift + 右键始终可打开菜单。关窗仅隐藏视图，退出会话才结束后台任务。没有授权清单时不会生成托盘。
 
-## 独立构建
+## Windows 发行包
 
-Windows 和 Linux 使用同一份 `manager/`，需要 Rust 1.89 以上。工具链与 Cargo 缓存放在项目之外。构建只需要该目录和 Cargo.lock 锁定的依赖，不需要根工作区、业务源码、清单或工具库。
+首次解压到独立目录，检查 config.example.yml 的授权，认可后复制为 config.yml，双击 Start.cmd。通过托盘 P 打开管理窗口，选择“安装与更新”。已授权且随包声明来源的应用无需输入仓库或公钥。已有配置不可覆盖。当前为开发版，支持检查签名包；切换已启用应用仍需授权精确摘要，参见[安装与更新](apps/update/README.md)。
 
-在仓库根目录执行。Windows 与 WSL 共用一份检出时，分别使用 `target/release/` 和 `target/linux/release/`，避免混用中间文件。
+发行组合独立于 Core。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在对应仓库根目录以独立的 tools/sign.py 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
 
-```powershell
-cargo build --manifest-path manager/Cargo.toml --release --locked
-.\target\release\plughelm.exe list
-.\target\release\plughelm.exe serve
-```
+## 构建和体验
+
+安装 Rust 工具链后，在仓库根目录运行：
 
 ```sh
-cargo build --manifest-path manager/Cargo.toml --target-dir target/linux --release --locked
-./target/linux/release/plughelm list
+cargo build --manifest-path core/Cargo.toml --release --frozen
+python test/empty_core.py
 ```
 
-根目录的 `.cargo/config.toml` 只约定构建输出位置。单独复制 `manager/` 构建时使用 Cargo 默认的本地 `target/`。运行编译好的程序不需要 Rust。
+Linux 可将 `python` 换成 `python3`。Core 使用独立 Cargo 清单和锁文件，两个程序输出到 `core/target/release/`。它们通过[本机管道](docs/protocol.md#空平台会话-v1)通信，双击不会打开窗口。这里的 Python 只用于[独立验收](test/empty_core.py)，会在临时目录重新构建、查询和关闭真实进程，并注入故障。无需安装 App 或提供个人配置。
 
-默认以可执行文件所在目录为数据根；长期使用请将程序复制到独立目录，或在命令前指定 `--root 已存在的目录`，避免清理构建产物时丢失配置。数据为 `plugins/<目录>/plugin.yml` 和 `config.yml`。新插件默认禁用。默认只用标准输入输出；可显式打开本机用户管理通道。业务插件与管理器之间的 v2 管道不授予管理权限。
+## 仓库布局
 
-详细分组与本地权限见[集合约定](docs/collections.md)。可选界面库见 [libs/ui](libs/ui/README.md)。
+| 位置 | 职责 |
+| --- | --- |
+| `core/manager`、`core/runtime`、`core/protocol` | 通用管理、共享原生执行、公开契约 |
+| `sdk/include`、`sdk/rust`、`libs/` | 可选 C 头文件、Rust 开发工具和通用库，包括[原生对话框布局](libs/ui/README.md) |
+| [apps/](apps/README.md) | 平台托盘、管理窗口，安装与更新，以及规划中的纯组合 App |
+| `test/` | Core 通用样例和契约验收；各 App 自带测试 |
+| [plugins/](plugins/README.md) | 可选的独立仓库检出位置，不是运行时目录 |
 
-## 使用
-
-- `list`：离线查看发现结果和历史配置。无任何插件和历史记录时输出 `[]`。要查看运行状态请在对应会话内查询。
-- `request JSON`：支持 access 建立或撤销本地客户端权限。单次离线 list、status、config、preview、enable、disable、stage、commit。不会启动业务进程。写操作与常驻会话互斥。
-- `serve --local`：同时接受已授权本机客户端；`daemon`：只接受本机客户端。启动前先通过 stdin 或离线 request 配置 access，见[授权说明](docs/collections.md)。
-- `serve`：启动已启用的常驻项，逐行接收 JSON。下例在空目录可直接执行。通过 id 对应异步返回；对同一对象有顺序要求时，等上一条确认再发送下一条。exit 或输入结束时并行清理受管进程。
-
-```json
-{"id":1,"op":"list"}
-{"id":2,"op":"refresh"}
-{"id":3,"op":"exit"}
-```
-
-跨仓库职责：
-
-| 部分 | 负责什么 | 不能做什么 |
-| --- | --- | --- |
-| Rust 插件管理器 | 发现插件，管理生命周期与状态，分发消息，统一提交配置 | 提供任何业务功能、窗口或业务默认值 |
-| 通用功能封装 | 为插件提供可选、可独立使用的工具库 | 变成宿主服务、强制 SDK 或共享业务状态 |
-| 插件扩展（TrayGroups） | 实现全部用户功能，管理自身资源、业务规则和界面 | 直接修改共享配置、引用宿主内部实现或控制其他插件进程 |
-
-**判断归属的方法**：移除全部插件后，程序只能管理一个空的插件集合。此时仍能看到托盘、设置页，或仍在执行截图、恢复、检查更新等任务，就说明职责放错了。
-
-例如，定时截图的间隔、文件名、双屏合成和定时器都属于截图插件。图片编码可以由插件选用通用工具库。管理器只知道某个插件提交了配置变更，不知道“截图间隔”是什么。
+官方 App 与 Core 同库维护，便于一起评审契约和使用场景。各自独立构建、版本管理和更新。只取 `core/` 也应能构建并运行空平台；只有发行组合可以选择预装哪些 App。
 
 ## 规范索引
 
-- [协作与变更规则](AGENTS.md)：规定当前允许提交什么，以及如何判定架构违规。
-- [架构边界](docs/architecture.md)：规定三部分的依赖方向、平台边界和配置所有权。
-- [插件契约](docs/protocol.md)：规定清单、身份、通信要求和实现前必须确定的协议细节。
-- [生命周期与恢复](docs/lifecycle.md)：区分启用、运行、按需唤醒、停止和故障清理。
-- [配置事务](docs/configuration.md)：规定 YAML 所有权、离线修复、并发提交和生效确认。
-- [能力与协作](docs/capabilities.md)：规定如何选择提供者、路由、订阅、降级和防止循环。
-- [可选公共库](docs/libraries.md)：规定何时抽取、如何按需使用及独立验证。
-- [开发规范](docs/development.md)：规定代码组织、精简目标、调试和测试范围。
-- [开发顺序与交付](docs/roadmap.md)：列出阶段、退出条件、纯管理器及带插件发行包的首次使用规则。
-- [验收条件](docs/acceptance.md)：规定什么证据才能证明独立性、隔离性和跨平台能力。
+- [项目约束](AGENTS.md) · [架构边界](docs/architecture.md) · [应用组合](docs/collections.md)
+- [公开契约](docs/protocol.md) · [生命周期与恢复](docs/lifecycle.md) · [配置事务](docs/configuration.md) · [能力与协作](docs/capabilities.md)
+- [可选公共库](docs/libraries.md) · [开发规范](docs/development.md) · [阶段与交付](docs/roadmap.md) · [验收条件](docs/acceptance.md)
 
-
-基础协议已实现常驻、按需和一次任务、直接调用、显式授权的插件反向请求及 YAML 管理（仅协议 v2）。事件订阅、空闲策略、独立异常恢复和正式发行组合仍未交付。新插件可选用 [peer 通信库](libs/peer/README.md)。详见[实现与测试](docs/base.md)。
+[历史资料：Base v2](docs/history/base.md)仅供追溯。
