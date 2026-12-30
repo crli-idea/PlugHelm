@@ -4,7 +4,7 @@ fn main() {
     for file in [
         "layout.rc",
         "update.rc",
-        "../../resources/icon.ico",
+        "../resources/icon.ico",
         "update.manifest",
     ] {
         println!("cargo:rerun-if-changed={file}");

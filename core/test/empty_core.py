@@ -9,7 +9,8 @@ import subprocess as sp
 import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 EXE = ".exe" if os.name == "nt" else ""
 HEADER = struct.Struct(">2sBBII")
 LIST, PROBE, HELLO, EXIT = 1, 2, 3, 4
@@ -84,7 +85,7 @@ def faults(folder):
     runtime = folder / ("plughelm-runtime" + EXE)
     expected = [(ERROR, b"runtime_unavailable"), (OK, b"[]"), (OK, b"")]
     assert session(manager, PROBE, LIST, EXIT)[1] == expected
-    sp.run(["rustc", ROOT / "test/fault_runtime.rs", "-o", runtime], check=True)
+    sp.run(["rustc", HERE / "fault_runtime.rs", "-o", runtime], check=True)
     start = time.monotonic()
     assert session(manager, PROBE, LIST, EXIT)[1] == expected
     assert time.monotonic() - start < 5
@@ -99,10 +100,11 @@ def faults(folder):
 def build(folder, core_only):
     omit = {".git", "target", "apps", "plugins", "sdk", "libs", "__pycache__"}
     if core_only:
-        shutil.copytree(ROOT / "core", folder / "core", ignore=shutil.ignore_patterns("target"))
+        shutil.copytree(ROOT / "core", folder / "core", ignore=shutil.ignore_patterns("target", "libs", "test", "__pycache__"))
     else:
         # Skip external checkouts before descending into any directory junction.
         shutil.copytree(ROOT, folder, ignore=lambda path, names: omit.intersection(names))
+    assert not (folder / "libs").exists()
     cargo = ["cargo", "build", "--manifest-path", "core/Cargo.toml", "--release", "--frozen"]
     sp.run(cargo, cwd=folder, check=True, env={**os.environ, "CARGO_TARGET_DIR": str(folder / "out")})
     portable = folder / "portable 测试"

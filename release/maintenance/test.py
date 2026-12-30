@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'test'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'core'/'test'))
 from context import call
 
 

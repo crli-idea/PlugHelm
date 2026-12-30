@@ -3,7 +3,7 @@ import time
 import ctypes as c, json, yaml, subprocess as sp, shutil, sys, hashlib, tempfile, secrets, os
 from pathlib import Path
 here = Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(here.parents[1]/'test'))
+sys.path.insert(0,str(here.parents[1]/'core'/'test'))
 from context import call
 user = c.windll.user32
 build = Path(sys.argv[1]).resolve()

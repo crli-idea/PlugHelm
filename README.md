@@ -29,28 +29,28 @@ Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行
 
 ```sh
 cargo build --manifest-path core/Cargo.toml --release --frozen
-python test/empty_core.py
+python core/test/empty_core.py
 ```
 
-Linux 可将 `python` 换成 `python3`。Core 使用独立 Cargo 清单和锁文件，两个程序输出到 `core/target/release/`。它们通过[本机管道](docs/protocol.md#空平台会话-v1)通信，双击不会打开窗口。这里的 Python 只用于[独立验收](test/empty_core.py)，会在临时目录重新构建、查询和关闭真实进程，并注入故障。无需安装 App 或提供个人配置。
+Linux 可将 `python` 换成 `python3`。Core 使用独立 Cargo 清单和锁文件，两个程序输出到 `core/target/release/`。它们通过[本机管道](docs/protocol.md#空平台会话-v1)通信，双击不会打开窗口。这里的 Python 只用于[独立验收](core/test/empty_core.py)，会在临时目录重新构建、查询和关闭真实进程，并注入故障。无需安装 App 或提供个人配置。
 
 ## 仓库布局
 
 | 目录 | 用途 |
 | --- | --- |
 | [core/](core/) | 独立平台核心：`manager/` 管理会话和安装事务，`runtime/` 加载应用，`protocol/` 定义通信与发现规则。 |
+| [core/test/](core/test/) | Core 独立构建、通信、权限、安装恢复和架构边界的通用测试。 |
 | [apps/](apps/README.md) | 三个独立官方应用：`launcher/` 托盘入口、`control/` 管理窗口、`update/` 安装与更新。各自带测试。 |
+| [apps/resources/](apps/resources/) | 官方应用编译时共用的 P 图标。 |
 | [plugins/](plugins/README.md) | 外部仓库的可选开发入口。源码归各自仓库，与安装目录分开。 |
 | [libs/](libs/ui/README.md) | 可选公共库。目前仅有 `ui/`，布局逻辑在 `src/`，Windows 窗口和缩放模板在 `native/`。 |
-| [resources/](resources/) | 官方应用编译时共用的 P 图标。 |
-| [test/](test/) | Core 独立构建、通信、权限、安装恢复和架构边界的通用测试。 |
 | [docs/](docs/) | 架构、协议、开发和验收规范。`history/` 仅供追溯。 |
 | [release/](release/) | 发行组合、打包、签名、升级维护工具和发布说明。 |
 | [.github/](.github/workflows/) | GitHub Actions 发布工作流。 |
 
 根目录的 `README.md` 是使用和开发入口，`AGENTS.md` 是协作规范，`.gitignore` 和 `.gitattributes` 管理版本控制。构建缓存和临时测试目录不属于源码。
 
-官方 App 与 Core 同库维护，便于一起评审契约和使用场景。各自独立构建、版本管理和更新。只取 `core/` 也应能构建并运行空平台；只有发行组合可以选择预装哪些 App。
+官方 App 与 Core 同库维护，便于一起评审契约和使用场景。各自独立构建、版本管理和更新。只取 `core/` 并移除其中的 `test/` 后也应能构建并运行空平台；只有发行组合可以选择预装哪些 App。
 
 ## 规范索引
 

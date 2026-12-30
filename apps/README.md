@@ -1,6 +1,6 @@
 # 官方 App
 
-各个官方 App 自带源码、清单和测试。管理窗口和托盘入口在构建时各自嵌入 [P 图标](../resources/icon.ico)，不需要安装图标文件。目录归属不决定安装、启用或授权。
+各个官方 App 自带源码、清单和测试。管理窗口、托盘入口和更新器在构建时各自嵌入 [P 图标](resources/icon.ico)，不需要安装图标文件。目录归属不决定安装、启用或授权。
 
 | 目录 | App ID | 职责 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ python -B libs/ui/generate.py apps/control/layout.rs apps/launcher/layout.rs app
 
 ## 本地组合（Windows x64）
 
-各目录独立运行 `cargo build --release --locked`。只需本 App 和 resources/icon.ico，Core 和其他 App 都不是构建输入。目录名只用于整理。例如：
+各目录独立运行 `cargo build --release --locked`。只需本 App 和 `apps/resources/icon.ico`，Core 和其他 App 都不是构建输入。目录名只用于整理。例如：
 
 ~~~text
 plugins/

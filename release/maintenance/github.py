@@ -2,7 +2,8 @@
 from pathlib import Path
 import subprocess as sp, yaml,sys,json,tempfile,shutil,os
 from zipfile import ZipFile
-sys.path[:0]=['test','apps/launcher/test']
+root = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(root / 'core/test'), str(root / 'apps/launcher/test')]
 from context import call
 from tray import user,wait,find,alive,rect,field
 def exercise(home):

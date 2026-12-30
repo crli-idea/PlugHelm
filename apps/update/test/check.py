@@ -4,7 +4,7 @@ import ctypes as c
 import zipfile, hashlib, json, os, shutil, subprocess as sp, sys, tempfile, time, yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 HERE = Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(HERE.parents[1]/'test'))
+sys.path.insert(0,str(HERE.parents[1]/'core'/'test'))
 from context import call
 
 u=c.windll.user32

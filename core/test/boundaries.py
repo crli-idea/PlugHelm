@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCES = {".rs", ".toml", ".rc", ".manifest", ".yml", ".yaml", ".ps1", ".py", ".json"}
 COMMON = [
     r"(?i)PLUGHELM_(?:POINTER_SETTINGS|LAUNCHER_PID|SESSION_PID)|management\.view",

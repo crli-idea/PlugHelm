@@ -1,4 +1,4 @@
 #include <windows.h>
-1 ICON "../../resources/icon.ico"
+1 ICON "../resources/icon.ico"
 2 24 "tray.manifest"
 #include "layout.rc"

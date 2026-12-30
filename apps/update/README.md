@@ -65,7 +65,7 @@ enabled:
 ~~~powershell
 cargo build --manifest-path apps/update/Cargo.toml --release --locked
 python -B apps/update/test/check.py <包含独立构建的Manager、Runtime和更新DLL的目录>
-python -B test/revisions.py <Core产物目录>
+python -B core/test/revisions.py <Core产物目录>
 # 可选联网验收，在隔离目录安装选中的一个包
 python -B apps/update/test/repository.py <产物目录> <GitHub仓库链接> <ZIP文件名或签名源ID> <预期插件ID>
 ~~~

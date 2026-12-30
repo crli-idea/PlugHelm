@@ -31,7 +31,7 @@
 
 ### 2026-12-29 · A01 通过
 
-在 `redesign` 工作树（基线 `818a1a0`）用 Rust 1.101.0、x86_64、Release 执行[独立验收](../test/empty_core.py)。Core 输入摘要为 `232f79599f67d1f54f04f5e461ce5d01af976cb24bc8d1a31d58746132d1140e`（Cargo.lock、Cargo.toml、各子目录 Rust 源文件按路径排序，统一 LF 后拼接的 SHA-256）。
+在 `redesign` 工作树（基线 `818a1a0`）用 Rust 1.101.0、x86_64、Release 执行[独立验收](../core/test/empty_core.py)。Core 输入摘要为 `232f79599f67d1f54f04f5e461ce5d01af976cb24bc8d1a31d58746132d1140e`（Cargo.lock、Cargo.toml、各子目录 Rust 源文件按路径排序，统一 LF 后拼接的 SHA-256）。
 
 | 平台 | 仅 Core / 移除应用的仓库副本 | Runtime 故障后再次查询 |
 | --- | --- | --- |
@@ -44,16 +44,16 @@
 
 Windows 10 x64 与 Ubuntu 22.04 x64（WSL），Rust 1.101.0。Core 引入 serde、serde_yaml_ng 和 serde_json 解析清单与动作，sha2 固定本地授权的文件摘要，libloading 仅用于 Runtime 载入原生库。标准库没有对应的清单解析、摘要或跨平台加载接口。增加构建依赖，不需要 App 源码、SDK 或界面引擎。
 
-执行 `python test/empty_core.py` 验证独立构建。使用 `cargo build --release --locked --manifest-path core/Cargo.toml` 后运行 `python test/native.py core/target/release`，需要本机 C 编译器。两平台独立构建、共用 Runtime、调用两个样例、拒绝未授权动作和已变化清单、退出清理均通过。单次同步调用仍会阻塞其他请求，尚未完成故障隔离、自动重启和完整资源验收。
+执行 `python core/test/empty_core.py` 验证独立构建。使用 `cargo build --release --locked --manifest-path core/Cargo.toml` 后运行 `python core/test/native.py core/target/release`，需要本机 C 编译器。两平台独立构建、共用 Runtime、调用两个样例、拒绝未授权动作和已变化清单、退出清理均通过。单次同步调用仍会阻塞其他请求，尚未完成故障隔离、自动重启和完整资源验收。
 
 ### 2026-12-30 · 统一原生发现和受限回调
 
 官方托盘和管理窗口转为普通 v1 原生模块。新增可选实例上下文、显式授权动作和绑定能力、通用分组路径，移除旧开发入口的专用视图通道。未增加 Core 依赖。既有无上下文 v1 模块继续使用操作 1–3。Manager 与 Runtime 同版本配套，内部 START 请求包含授权摘要。
 
-独立检查：python -B test/boundaries.py；分别在 Windows x64 和 Linux x64 执行 test/empty_core.py，以及 test/native.py 和 test/context.py（参数为独立构建的 Release 目录）。官方 App 分别运行自身测试。当前只支持静态授权、常驻单实例和无参数调用；未通过动态撤权、热替换、超时隔离、完整 A20 或可编辑组合验收。
+独立检查：python -B core/test/boundaries.py；分别在 Windows x64 和 Linux x64 执行 core/test/empty_core.py，以及 core/test/native.py 和 core/test/context.py（参数为独立构建的 Release 目录）。官方 App 分别运行自身测试。当前只支持静态授权、常驻单实例和无参数调用；未通过动态撤权、热替换、超时隔离、完整 A20 或可编辑组合验收。
 
 ### 2026-12-30 · 离线修订与更新 App
 
-Windows x64、Ubuntu 22.04 x64（WSL），Rust 1.101，Release：test/native.py、test/context.py、test/empty_core.py 和 test/revisions.py 通过。用独立 C 模块测试未批准版本拒绝、断连不提交、只在清理完成后切换、回滚、目录改名两侧的中断恢复、单项记录损坏隔离、启动失败恢复和未启用包变更。Core 没有新增第三方依赖。扩展仅在显式逐项授权时可用，保持平台授权文件不变。
+Windows x64、Ubuntu 22.04 x64（WSL），Rust 1.101，Release：core/test/native.py、core/test/context.py、core/test/empty_core.py 和 core/test/revisions.py 通过。用独立 C 模块测试未批准版本拒绝、断连不提交、只在清理完成后切换、回滚、目录改名两侧的中断恢复、单项记录损坏隔离、启动失败恢复和未启用包变更。Core 没有新增第三方依赖。扩展仅在显式逐项授权时可用，保持平台授权文件不变。
 
 Windows 本地签名包测试见 apps/update/test/check.py。实际验证定时读取本地包、失败签名与损坏文件拒绝、原生设置保存和重开、安装与卸载。没有发布或操作用户应用包。真实 GitHub 发行源、Core 自身升级和加载中的热替换不在本次验收范围；未宣称通过完整 A11/A18/A20。
