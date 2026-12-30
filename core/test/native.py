@@ -1,5 +1,5 @@
 """Portable native ABI check: two independent modules, with no app or SDK checkout."""
-from context import call
+from context import call, sandbox
 import hashlib
 import json
 import os
@@ -8,7 +8,6 @@ import shutil
 import struct
 import subprocess as sp
 import sys
-import tempfile
 import time
 
 win = os.name=="nt"
@@ -127,18 +126,9 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     assert {a["id"]:a["status"] for a in statuses()}==states
     print("PASS concurrent session rejected, same-session duplicate and recovery, restart")
     print("PASS nested groups, move, duplicate rejection, private data, uninstall and package swap")
-    if win:
-        # Windows can briefly retain the image section after process exit.
-        for entry in root.glob("*.exe"):
-            for attempt in range(30):
-                try:
-                    entry.unlink()
-                    break
-                except PermissionError:
-                    time.sleep(.05)
     print("PASS independent modules, explicit trust, authorization, shared PID, shutdown")
 
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as tmp:
+    with sandbox() as tmp:
         run(Path(sys.argv[1]).resolve(),Path(tmp))

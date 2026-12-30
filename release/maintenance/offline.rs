@@ -1,4 +1,4 @@
-//! Manager's one-shot, offline installer. Linked by the distribution helper only.
+//! One-shot platform installer. Linked by the distribution helper only.
 //! The caller authenticates release bytes; policy never comes from the download.
 use plughelm_protocol::catalog::{digest, scan};
 use serde_json::Value;

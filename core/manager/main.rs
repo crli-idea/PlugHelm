@@ -1,7 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod probe;
-mod revisions;
 
 use plughelm_protocol::{
     ACTION, EXIT, LIST, PROBE, Reply, START, WAIT,
@@ -53,34 +52,26 @@ fn start(root: &Path, packages: &mut [Package], standalone: bool) -> io::Result<
 fn main() -> io::Result<()> {
     let root = catalog::root()?;
     let standalone = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run"));
-    let trials = revisions::prepare(&root)?;
     let mut packages = catalog::scan(&root);
     let mut runtime = match &mut packages {
-        Ok(apps) => {
-            revisions::isolate(apps, &trials);
-            start(&root, apps, standalone)?
-        }
+        Ok(apps) => start(&root, apps, standalone)?,
         Err(code) if standalone => return Err(io::Error::other(*code)),
         Err(_) => None,
     };
-    if let Ok(apps) = &packages {
-        revisions::confirm(apps, trials);
-    }
     if standalone {
         let mut rt = runtime.unwrap();
         let mut reply = rt.call(WAIT, "");
         while reply.as_deref() == Ok("wait") {
             reply = rt.call(WAIT, "");
         }
-        rt.shutdown(reply.as_deref() == Ok("exit"))
-            .map_err(io::Error::other)?;
+        rt.finish().map_err(io::Error::other)?;
         return reply.map(|_| ()).map_err(io::Error::other);
     }
     let result = serve(|op, data| -> Reply {
         match op {
             EXIT => {
                 if let Some(mut rt) = runtime.take() {
-                    rt.shutdown(true)?;
+                    rt.finish()?;
                 }
                 Ok(String::new())
             }
@@ -92,25 +83,17 @@ fn main() -> io::Result<()> {
             },
             LIST => {
                 let apps = packages.as_mut().map_err(|e| *e)?;
-                if runtime.as_mut().is_some_and(|rt| rt.pid().is_err()) {
+                if let Some(rt) = &mut runtime {
+                    if rt.pid().is_ok() {
+                        return rt.call(LIST, "");
+                    }
                     for app in apps.iter_mut().filter(|p| p.status == "ready") {
                         app.inactive("failed");
                     }
                 }
                 catalog::encode(&catalog::listing(&root, apps)?)
             }
-            ACTION => {
-                let (id, key) = data.split_once('/').ok_or("invalid_action")?;
-                if !packages.as_ref().map_err(|e| *e)?.iter().any(|app| {
-                    app.id == id && app.status == "ready" && app.actions.contains_key(key)
-                }) {
-                    return Err("not_authorized");
-                }
-                runtime
-                    .as_mut()
-                    .ok_or("runtime_unavailable")?
-                    .call(op, data)
-            }
+            ACTION => runtime.as_mut().ok_or("not_authorized")?.call(op, data),
             _ => Err("unsupported"),
         }
     });

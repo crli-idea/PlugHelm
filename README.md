@@ -6,13 +6,13 @@ PlugHelm 是面向 Windows 和 Linux 的轻量、可组合的本地应用平台�
 
 设计目标是让开发者仅凭公开契约就能交付一个 App，让用户在管理界面里选功能、确认权限、保存组合，无需手改配置或管理进程。具体见[验收场景 A25、A26](docs/acceptance.md#必须通过的场景)。
 
-**当前进度：空 Core 通过 [A01 验收](docs/roadmap.md#验收记录)。** Windows 可通过[系统托盘开发版](apps/launcher/README.md)按需打开[原生管理窗口](apps/control/README.md)，查看应用和调用授权动作。共享 Runtime 已接入[原生常驻子集 v1](docs/protocol.md#原生常驻子集-v1)，仅供可信本地组合验证。[安装与更新](apps/update/README.md)支持普通 ZIP 与签名包离线切换；尚不支持热更新和动态撤权。以下目录包含后续规划。
+**当前进度：空 Core 通过 [A01 验收](docs/roadmap.md#验收记录)。** Windows 可通过[系统托盘开发版](apps/launcher/README.md)按需打开[原生管理窗口](apps/control/README.md)，查看应用和调用授权动作。共享 Runtime 已接入[原生常驻子集 v1](docs/protocol.md#原生常驻子集-v1)，仅供可信本地组合验证。[安装与更新](apps/update/README.md)可在同一 Runtime 中停止、替换和重新启动已授权目标；平台自升级需正常退出，尚不支持完整动态撤权。以下目录包含后续规划。
 
 Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行 `plughelm.exe --run`。托盘入口和管理窗口都由共享 Runtime 作为普通原生 App 加载。默认单击 P 请求管理视图，右键显示授权菜单；Shift + 右键始终可打开菜单。关窗仅隐藏视图，退出会话才结束后台任务。没有授权清单时不会生成托盘。
 
 ## 添加第三方插件
 
-普通插件直接使用 GitHub Release 的 ZIP：根目录放 plugin.yml 和入口 DLL。无需制作索引或密钥。打开「安装与更新 → 添加插件」，粘贴仓库链接或本地目录，点击「读取仓库」，选择一个 ZIP，点击「下载安装」。下载后核对 SHA-256，正常退出时安装并复核落盘文件。重启后新插件默认禁用，无需预填 ID、路径或哈希。见[开发规范](docs/development.md#发布普通插件)。
+普通插件直接使用 GitHub Release 的 ZIP：根目录放 plugin.yml 和入口 DLL。无需制作索引或密钥。打开「安装与更新 → 添加插件」，粘贴仓库链接或本地目录，点击「读取仓库」，选择一个 ZIP，点击「下载安装」。下载后核对 SHA-256，安装后复核落盘文件。新插件默认禁用，无需预填 ID、路径或哈希。见[开发规范](docs/development.md#发布普通插件)。
 
 ## Windows 发行包
 
@@ -38,8 +38,8 @@ Linux 可将 `python` 换成 `python3`。Core 使用独立 Cargo 清单和锁文
 
 | 目录 | 用途 |
 | --- | --- |
-| [core/](core/) | 独立平台核心：`manager/` 管理会话和安装事务，`runtime/` 加载应用，`protocol/` 定义通信与发现规则。 |
-| [core/test/](core/test/) | Core 独立构建、通信、权限、安装恢复和架构边界的通用测试。 |
+| [core/](core/) | 独立平台核心：`manager/` 管理会话和运行意图，`runtime/` 加载应用，`protocol/` 定义通信与发现规则。 |
+| [core/test/](core/test/) | Core 独立构建、通信、权限、实例启停和架构边界的通用测试。 |
 | [apps/](apps/README.md) | 三个独立官方应用：`launcher/` 托盘入口、`control/` 管理窗口、`update/` 安装与更新。各自带测试。 |
 | [apps/resources/](apps/resources/) | 官方应用编译时共用的 P 图标。 |
 | [plugins/](plugins/README.md) | 外部仓库的可选开发入口。源码归各自仓库，与安装目录分开。 |

@@ -51,8 +51,8 @@ def exercise(build,root):
     publish()
     (leaf/'config.yml').write_text('label: keep')
     def grant(d,name):return dict(manifest=digest(d/'plugin.yml'),module=digest(d/name))
-    policy={APP:dict(**grant(home/'app','plughelm_update.dll'),access=['revise','list','call'],targets={ITEM:'leaf'}),
-            ITEM:dict(**grant(leaf/'app','a.dll'),revisions=['/'.join(grant(feed,'a.dll').values())])}
+    policy={APP:dict(**grant(home/'app','plughelm_update.dll'),access=['lifecycle','list','call'],targets={ITEM:'leaf'}),
+            ITEM:dict(**grant(leaf/'app','a.dll'),identities=['/'.join(grant(feed,'a.dll').values())])}
     file=root/'config.yml'
     file.write_text(json.dumps(dict(enabled=policy)))
     config=home/'config.yml'
@@ -85,7 +85,19 @@ def exercise(build,root):
     try:
         assert start()['version']=='1.0.0'
         wait(lambda:(home/'data/outbox'/ITEM/'plugin.yml').exists())
-        time.sleep(.35)
+        wait(lambda:(home/'data/packages'/ITEM/'result').exists())
+        def live(version):
+            nonlocal seq
+            items=json.loads(call(proc,seq,1))
+            seq+=1
+            assert int(call(proc,seq,2))==pid
+            seq+=1
+            target=next((r for r in items if r['id']==ITEM),None)
+            if version:
+                assert (target['version'],target['status'])==(version,'ready'),target
+            else:
+                assert target is None
+        live('2.0.0')
         assert not window()
         stop()
         source.update(interval_hours=0,automatic=False)
@@ -139,7 +151,8 @@ def exercise(build,root):
         click(22)
         expect('再次点击')
         click(22)
-        expect('已排队')
+        expect('已回滚')
+        live('1.0.0')
         stop()
         assert start()['version']=='1.0.0'
         h,control,click,field=show()
@@ -157,7 +170,7 @@ def exercise(build,root):
         (feed/'a.dll').write_bytes(original)
         publish()
         click(21)
-        expect('已排队')
+        expect('启动成功')
         stop()
         assert start()['version']=='2.0.0'
         h,control,click,field=show()
@@ -167,7 +180,8 @@ def exercise(build,root):
         time.sleep(.45)
         assert '再次点击' in field(18),field(18)
         click(23)
-        expect('已排队')
+        expect('已卸载')
+        live(None)
         stop()
         assert not start()
         stop()
@@ -186,7 +200,7 @@ def exercise(build,root):
             z.writestr('plugin.yml',json.dumps(app))
             z.write(feed/'a.dll','a.dll')
         (feed/(ITEM+'.zip')).unlink()
-        policy[ITEM]['revisions'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
+        policy[ITEM]['identities'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
         stop()
         file.write_text(json.dumps(dict(enabled=policy)))
         assert not start()
@@ -205,7 +219,7 @@ def exercise(build,root):
         assert not config.exists()
         archive.write_bytes(raw)
         click(16)
-        expect('已排队')
+        expect('启动成功')
         assert 'public_key' not in config.read_text()
         stop()
         assert start()['version']=='2.0.0'
@@ -214,7 +228,7 @@ def exercise(build,root):
         with zipfile.ZipFile(feed/'ordinary-3.zip','w') as z:
             z.writestr('plugin.yml',json.dumps(app))
             z.write(feed/'a.dll','a.dll')
-        policy[ITEM]['revisions'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
+        policy[ITEM]['identities'].append(hashlib.sha256(json.dumps(app).encode()).hexdigest()+'/'+digest(feed/'a.dll'))
         file.write_text(json.dumps(dict(enabled=policy)))
         assert start()['version']=='2.0.0'
         h,control,click,field=show()
@@ -224,14 +238,15 @@ def exercise(build,root):
         click(20)
         expect('发现版本 3.0.0')
         click(21)
-        expect('已排队')
+        expect('启动成功')
         stop()
         assert start()['version']=='3.0.0'
         h,control,click,field=show()
         click(22)
         expect('再次点击')
         click(22)
-        expect('已排队')
+        expect('已回滚')
+        live('2.0.0')
         stop()
         assert start()['version']=='2.0.0'
         stop()

@@ -1,5 +1,5 @@
 //! One-shot Windows distribution tool: no service, no socket, no plugin loading.
-#[path = "../../core/manager/offline.rs"]
+
 mod offline;
 use plughelm_protocol::catalog::{digest, scan};
 use ring::signature::{ED25519, UnparsedPublicKey};
@@ -83,6 +83,7 @@ fn run(root: &Path, stage: &Path, runtime: Option<u32>) -> Result<()> {
     let version = Version::parse(text(&m, "version")?)?;
     if m["platform"] != "windows"
         || !version.pre.is_empty()
+        || m["helper"] != "update.exe"
         || m["helper_sha256"] != digest(&fs::read(env::current_exe()?)?)
     {
         return Err("wrong installer".into());
@@ -138,6 +139,14 @@ fn run(root: &Path, stage: &Path, runtime: Option<u32>) -> Result<()> {
     let mut binaries = vec![];
     for name in ["plughelm.exe", "plughelm-runtime.exe"] {
         binaries.push((name, file(name)?));
+    }
+    // Run from staging. Only installations that ship a local helper keep one.
+    if root.join("update.exe").try_exists()? {
+        let helper = file("update.exe")?;
+        if digest(&helper) != m["helper_sha256"] {
+            return Err("helper mismatch".into());
+        }
+        binaries.push(("update.exe", helper));
     }
     offline::install(root, id, manifest, module, binaries)?;
     if runtime.is_some() {

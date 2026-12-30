@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    packages::Change,
     settings::{Settings, Source},
     source::{Batch, Candidate, Choice, Discovery, discover},
 };
@@ -21,9 +22,9 @@ pub struct Session {
     token: u64,
     request: unsafe extern "C" fn(u64, u32, *const u8, usize, *mut u8, usize) -> isize,
 }
-const DENIED: &str = "目标或候选版本未获平台授权。";
+pub(crate) const DENIED: &str = "目标或候选版本未获平台授权。";
 impl Session {
-    fn request(&self, op: u32, input: &str) -> Result<Vec<u8>> {
+    pub(crate) fn request(&self, op: u32, input: &str) -> Result<Vec<u8>> {
         let mut v = vec![0; 65536];
         let n = unsafe {
             (self.request)(
@@ -41,22 +42,9 @@ impl Session {
                 Ok(v)
             }
             -2 => Err(DENIED),
-            -4 => Err("没有可用的回滚包。"),
+            -4 => Err("目标实例不可用。"),
             -3 => Err("目标正忙或已有排队任务。"),
             _ => Err("请求失败，请检查会话和授权。"),
-        }
-    }
-    pub fn outcome(&self, id: &str) -> &'static str {
-        let body = serde_json::json!({"id":id,"current":"","operation":"status"});
-        match self.request(10, &body.to_string()).as_deref() {
-            Ok(b"ready") => "安装后 SHA-256 核对通过，启动成功。",
-            Ok(b"applied") => "上次离线包变更已完成。",
-            Ok(b"installed") => "已安装，落盘 SHA-256 核对通过。",
-            Ok(b"failed") => "新版未能启动。下次启动时恢复旧包。",
-            Ok(b"restored") => "上次变更异常，已恢复原包。请手动检查新版。",
-            Ok(b"trial") => "新包等待启动验证。",
-            Ok(b"rejected") => "上次变更未完成，请检查应用状态、目标路径与授权。",
-            _ => "正常退出后处理变更，保留个人配置和数据。",
         }
     }
     pub fn dpi(self) -> Option<i32> {
@@ -190,12 +178,11 @@ impl Service {
         }) {
             return Err("目标冲突或未通过平台验证。");
         }
-        let mut files = BTreeMap::new();
         let mut attempt = None;
         let operation = match job {
             Job::Remove if app.is_none() => return Err("未安装此应用。"),
-            Job::Remove => "remove",
-            Job::Rollback => "rollback",
+            Job::Remove => Change::Remove,
+            Job::Rollback => Change::Rollback,
             _ => {
                 let resolved = cfg.cloned().unwrap_or_default().resolve(app);
                 if resolved.source.is_empty() {
@@ -247,30 +234,14 @@ impl Service {
                     return Err("检查期间来源配置已变化，未提交。");
                 }
                 attempt = Some((last, latest.clone()));
-                files = candidate.release.files;
-                if current.is_empty() {
-                    "install"
-                } else {
-                    "replace"
-                }
+                Change::Install(candidate.release.files)
             }
         };
-        let body =
-            serde_json::json!({"id":id,"current":current,"operation":operation,"files":files});
-        self.session.request(10, &body.to_string())?;
+        let message = crate::packages::change(self.session, &self.data, id, app, operation)?;
         if let Some((path, v)) = attempt {
             let _ = std::fs::write(path, v);
         }
-        self.pending.insert(id.to_string());
-        Ok(Report::new(
-            id,
-            "已排队",
-            if operation == "install" {
-                "SHA-256 已核对，已排队。正常退出后安装。"
-            } else {
-                "已排队。正常退出后处理，重启后核对结果。"
-            },
-        ))
+        Ok(Report::new(id, "已完成", message))
     }
 }
 pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: impl Fn(Report)) {
@@ -280,6 +251,7 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
         data,
         pending: BTreeSet::new(),
     };
+    let mut recover = true;
     let mut due = BTreeMap::new();
     let mut wait = Duration::from_secs(2);
     while !STOP.load(Ordering::Acquire) {
@@ -291,6 +263,12 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
         wait = Duration::from_secs(3600);
         if STOP.load(Ordering::Acquire) {
             break;
+        }
+        if recover {
+            crate::packages::recover(session, &service.data, |id, e| {
+                report(Report::new(id, "恢复失败", e))
+            });
+            recover = false;
         }
         let settings = match Settings::load(&home) {
             Ok(s) => s,

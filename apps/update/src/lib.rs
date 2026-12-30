@@ -1,3 +1,4 @@
+mod packages;
 mod platform;
 #[path = "../layout_resize.rs"]
 mod resize;
@@ -30,11 +31,16 @@ impl Reports {
         h != 0 && unsafe { PostMessageW(h as _, msg, 0, 0) != 0 }
     }
     fn record(&self, report: Report) {
+        let changed = report.status == "已完成";
         self.messages
             .lock()
             .unwrap()
             .insert(report.id.clone(), report);
-        self.post(window::RESULT);
+        self.post(if changed {
+            window::CHANGED
+        } else {
+            window::RESULT
+        });
     }
 }
 struct Instance {

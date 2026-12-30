@@ -9,7 +9,7 @@ platform: windows
 mode: resident
 abi: 1
 entry: plughelm_update.dll
-access: [list, call, revise]
+access: [list, call, lifecycle]
 uses: [ui.dpi.v1]
 actions:
   settings: 安装与更新

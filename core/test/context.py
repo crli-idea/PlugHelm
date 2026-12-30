@@ -1,10 +1,29 @@
 """Run unknown C modules with the public v1 context. No official App or SDK needed."""
 from pathlib import Path
+from contextlib import contextmanager
 import hashlib, json, os, shutil, struct, subprocess as sp, sys, tempfile, time
 
 win = os.name == "nt"
 ext = ".dll" if win else ".so"
 exe = ".exe" if win else ""
+
+
+@contextmanager
+def sandbox():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        try:
+            yield root
+        finally:
+            # Windows can briefly retain executable images after the process exits.
+            if win:
+                for binary in root.glob("*.exe"):
+                    for attempt in range(50):
+                        try:
+                            binary.unlink()
+                            break
+                        except PermissionError:
+                            time.sleep(.05)
 
 
 def call(proc, seq, op, data="", ok=True):
@@ -123,9 +142,8 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
             call(p,14,4)
             assert p.wait(8)==0
     print("PASS independent C context, read-only query, scoped discovery, denied action, cycle, binding swap, no fallback, revoked on stop")
-    time.sleep(.5)
 
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as folder:
-        exercise(Path(sys.argv[1]).resolve(),Path(folder))
+    with sandbox() as folder:
+        exercise(Path(sys.argv[1]).resolve(),folder)

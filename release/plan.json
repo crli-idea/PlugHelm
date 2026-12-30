@@ -59,7 +59,7 @@
       "access": [
         "list",
         "call",
-        "revise"
+        "lifecycle"
       ],
       "bindings": {
         "ui.dpi.v1": "plughelm.tray"

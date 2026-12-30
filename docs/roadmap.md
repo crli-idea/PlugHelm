@@ -52,8 +52,12 @@ Windows 10 x64 与 Ubuntu 22.04 x64（WSL），Rust 1.101.0。Core 引入 serde�
 
 独立检查：python -B core/test/boundaries.py；分别在 Windows x64 和 Linux x64 执行 core/test/empty_core.py，以及 core/test/native.py 和 core/test/context.py（参数为独立构建的 Release 目录）。官方 App 分别运行自身测试。当前只支持静态授权、常驻单实例和无参数调用；未通过动态撤权、热替换、超时隔离、完整 A20 或可编辑组合验收。
 
-### 2026-12-30 · 离线修订与更新 App
+### 2026-12-30 · 离线修订与更新 App（历史方案，已由实例生命周期替代）
 
-Windows x64、Ubuntu 22.04 x64（WSL），Rust 1.101，Release：core/test/native.py、core/test/context.py、core/test/empty_core.py 和 core/test/revisions.py 通过。用独立 C 模块测试未批准版本拒绝、断连不提交、只在清理完成后切换、回滚、目录改名两侧的中断恢复、单项记录损坏隔离、启动失败恢复和未启用包变更。Core 没有新增第三方依赖。扩展仅在显式逐项授权时可用，保持平台授权文件不变。
+Windows x64、Ubuntu 22.04 x64（WSL），Rust 1.101，Release：core/test/native.py、core/test/context.py、core/test/empty_core.py 和当时的离线事务样例通过。用独立 C 模块测试未批准版本拒绝、断连不提交、只在清理完成后切换、回滚、目录改名两侧的中断恢复、单项记录损坏隔离、启动失败恢复和未启用包变更。Core 没有新增第三方依赖。扩展仅在显式逐项授权时可用，保持平台授权文件不变。
 
 Windows 本地签名包测试见 apps/update/test/check.py。实际验证定时读取本地包、失败签名与损坏文件拒绝、原生设置保存和重开、安装与卸载。没有发布或操作用户应用包。真实 GitHub 发行源、Core 自身升级和加载中的热替换不在本次验收范围；未宣称通过完整 A11/A18/A20。
+
+### 2026-12-30 · 核心与包管理分离
+
+Core 不处理安装、文件替换和恢复记录。Windows 与 Linux 用 core/test/empty_core.py、native.py、context.py、lifecycle.py 验证空平台、同一 Runtime 的目标停启、旁路应用、越权与摘要不符拒绝。更新器在 Windows 下独立验证包发现、切换、失败恢复及保留配置。平台维护工具从暂存目录运行，若安装目录存在 update.exe 则一并切换。现有发行组合仍固定 v0.1.5 的包和权限。新组合须同步选择新契约的更新器和生命周期授权。实际用户安装没有更改。已启用目标仍受授权限制，尚未完成 A27。

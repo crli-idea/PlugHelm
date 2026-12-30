@@ -46,7 +46,7 @@ def exercise(root, build, source, choice, expected):
     folder.mkdir(parents=True)
     manifest = Path(shutil.copy2(HERE / "plugin.yml", folder))
     dll = Path(shutil.copy2(build / "plughelm_update.dll", folder))
-    grant = dict(access=["list", "revise", "call"], manifest=digest(manifest), module=digest(dll))
+    grant = dict(access=["list", "lifecycle", "call"], manifest=digest(manifest), module=digest(dll))
     policy = json.dumps({"enabled": {APP: grant}})
     (root / "config.yml").write_text(policy)
 
@@ -64,8 +64,9 @@ def exercise(root, build, source, choice, expected):
                 return field(h, 18)
 
             send(28, 0xf5)
-            wait(lambda: u.IsWindowVisible(u.GetDlgItem(h, 29)))
+            wait(lambda: u.IsWindowVisible(u.GetDlgItem(h, 29)) and "粘贴仓库" in status())
             send(12, 12, 0, source)
+            assert field(h, 12) == source
             send(20, 0xf5)
             wait(lambda: send(29, 0x146) > 0, 25, status)
             i = send(29, 0x158, -1, choice)
@@ -73,8 +74,8 @@ def exercise(root, build, source, choice, expected):
             send(29, 0x14e, i)
             assert field(h, 29) == choice
             send(16, 0xf5)
-            wait(lambda: "已排队" in status() or "需授权" in status(), 30, status)
-            assert "已排队" in status() and "SHA-256" in status(), status()
+            wait(lambda: "已安装" in status() or "需授权" in status(), 30, status)
+            assert "已安装" in status() and "SHA-256" in status(), status()
             stage = folder.parent / "data/outbox" / expected
             files = {f.name: digest(f) for f in stage.iterdir()}
             assert "plugin.yml" in files
@@ -85,7 +86,7 @@ def exercise(root, build, source, choice, expected):
     assert (root / "config.yml").read_text() == policy
     installed = root / "plugins" / ("installed-" + expected) / "app"
     assert {f.name: digest(f) for f in installed.iterdir()} == files
-    assert (root / ".revisions" / expected / "result").read_text() == "installed"
+    assert (folder.parent / "data/packages" / expected / "result").read_text() == "installed"
     with sp.Popen([root / "plughelm.exe"], stdin=sp.PIPE, stdout=sp.PIPE) as proc:
         try:
             rows = json.loads(call(proc, 1, 1))

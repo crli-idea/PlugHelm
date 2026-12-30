@@ -16,6 +16,7 @@ use windows_sys::Win32::{
 };
 pub const SHOW: u32 = WM_APP + 1;
 pub const CLOSE: u32 = WM_APP + 2;
+pub const CHANGED: u32 = WM_APP + 12;
 pub const RESULT: u32 = WM_APP + 3;
 const CLICK: u32 = WM_APP + 4;
 const DEFAULTS: u32 = WM_APP + 5;
@@ -253,7 +254,7 @@ impl View {
         self.set(
             18,
             history.get(&self.selected).map_or_else(
-                || self.session.outcome(&self.selected),
+                || crate::packages::outcome(&self.home, &self.selected),
                 |r| r.message.as_str(),
             ),
         );
@@ -707,6 +708,27 @@ pub fn run(
                             ));
                         }
                         SetForegroundWindow(h);
+                    }
+                    CHANGED if m.hwnd == h && view.confirm.is_none() && IsWindowVisible(h) != 0 => {
+                        if !view.selected.is_empty()
+                            && view.draft().is_ok_and(|d| {
+                                d == view
+                                    .cfg
+                                    .sources
+                                    .get(&view.selected)
+                                    .cloned()
+                                    .unwrap_or_default()
+                            })
+                        {
+                            if let Err(e) = view.refresh() {
+                                view.set(18, e);
+                            }
+                        } else {
+                            view.results();
+                            if !view.selected.is_empty() {
+                                view.result();
+                            }
+                        }
                     }
                     RESULT if m.hwnd == h && view.confirm.is_none() && IsWindowVisible(h) != 0 => {
                         view.results();

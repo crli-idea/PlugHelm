@@ -40,7 +40,7 @@ pub struct Grant {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub targets: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub revisions: BTreeSet<String>,
+    pub identities: BTreeSet<String>,
     manifest: String,
     module: String,
 }
@@ -158,9 +158,12 @@ impl Package {
             || m.mode != "resident"
             || m.name.trim().is_empty()
             || m.version.is_empty()
-            || m.access
-                .iter()
-                .any(|op| !matches!(op.as_str(), "list" | "probe" | "call" | "exit" | "revise"))
+            || m.access.iter().any(|op| {
+                !matches!(
+                    op.as_str(),
+                    "list" | "probe" | "call" | "exit" | "lifecycle"
+                )
+            })
             || m.uses
                 .iter()
                 .chain(m.provides.keys())
@@ -202,14 +205,12 @@ impl Package {
         self.status = "untrusted";
         let hash = digest(&bytes);
         let mut grant = grant.clone();
-        if grant.manifest != hash || !grant.revisions.is_empty() {
-            if grant.revisions.is_empty() {
+        if grant.manifest != hash || !grant.identities.is_empty() {
+            if grant.identities.is_empty() {
                 return None;
             }
             let module = digest(&fs::read(&entry).ok()?);
-            if (grant.manifest != hash || grant.module != module)
-                && !grant.revisions.contains(&format!("{hash}/{module}"))
-            {
+            if !grant.permits(&hash, &module) {
                 return None;
             }
             grant.manifest = hash;
@@ -360,66 +361,27 @@ pub fn encode(apps: &[Package]) -> crate::Reply {
     Ok(json)
 }
 
-// Inspect an offline candidate with exactly the same manifest and policy checks as START.
-pub fn revision(root: &Path, dir: &Path, id: &str) -> Result<Package, &'static str> {
-    let mut item = Package::default();
-    item.inspect(dir, &policy(root)?);
-    if item.id == id
-        && (item.status == "disabled" || item.status == "authorized" && item.verified())
-    {
-        Ok(item)
-    } else {
-        Err("not_authorized")
+impl Grant {
+    fn permits(&self, manifest: &str, module: &str) -> bool {
+        (self.manifest == manifest && self.module == module)
+            || self.identities.contains(&format!("{manifest}/{module}"))
     }
 }
 
-/// Resolve at request time and again under the Manager's offline lease. An
-/// unregistered package may only occupy its own new, disabled leaf.
-pub fn revision_target(
-    root: &Path,
-    caller: &Package,
-    change: &crate::Change,
-) -> Result<String, &'static str> {
-    let id = &change.id;
-    let denied = "not_authorized";
-    if !key(id) || !id.contains('.') || id == &caller.id || !caller.grant.access.contains("revise")
-    {
-        return Err(denied);
-    }
-    if let Some(path) = caller.grant.targets.get(id) {
-        return Ok(path.clone());
-    }
+/// Resolve a caller's exact lifecycle scope without exposing other grants.
+pub fn scope(root: &Path, caller: &Package, id: &str) -> crate::Reply {
     let rules = policy(root)?;
-    let leaf = format!("installed-{id}");
-    if rules.enabled.contains_key(id)
-        || rules.enabled.values().any(|g| {
-            g.targets.iter().any(|(k, v)| {
-                k == id
-                    || v.split('/')
-                        .next()
-                        .is_some_and(|d| d.eq_ignore_ascii_case(&leaf))
-            })
-        })
+    let path = caller.grant.targets.get(id);
+    let enabled = rules.enabled.get(id);
+    if path.is_none()
+        && (enabled.is_some() || rules.enabled.values().any(|g| g.targets.contains_key(id)))
     {
-        return Err(denied);
+        return Err("not_authorized");
     }
-    let owner = root.join(".revisions").join(id).join("installer");
-    if owner.try_exists().map_err(|_| denied)? {
-        if owner.canonicalize().ok().as_ref() != Some(&owner)
-            || fs::read_to_string(&owner).ok().as_ref() != Some(&caller.id)
-        {
-            return Err(denied);
-        }
-    } else if change.operation != "install"
-        || !change.current.is_empty()
-        || root
-            .join("plugins")
-            .join(&leaf)
-            .try_exists()
-            .map_err(|_| denied)?
-        || discover_packages(root)?.iter().any(|p| p.id == *id)
-    {
-        return Err(denied);
+    let mut identities = BTreeSet::new();
+    if let Some(grant) = enabled {
+        identities.clone_from(&grant.identities);
+        identities.insert(format!("{}/{}", grant.manifest, grant.module));
     }
-    Ok(leaf)
+    Ok(serde_json::json!({"path":path, "identities":identities}).to_string())
 }

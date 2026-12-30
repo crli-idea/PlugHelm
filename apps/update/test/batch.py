@@ -1,4 +1,4 @@
-"""Exercise all three batch buttons and inspect versions after real offline commits."""
+"""Exercise all three batch buttons and inspect versions after in-session changes."""
 from check import APP, HERE, call, digest, wait, u
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pathlib import Path
@@ -22,7 +22,7 @@ def exercise(root, build):
     src.write_text('__declspec(dllexport) int plughelm_v1(unsigned op,void *p,unsigned long long n){return 0;}')
     sp.run([os.environ.get('CC','gcc'),'-shared',src,'-o',root/'example.dll'],check=True)
     targets = {}
-    policy = {APP:dict(access=['list','revise','call'], targets=targets,
+    policy = {APP:dict(access=['list','lifecycle','call'], targets=targets,
                        manifest=digest(home/'plugin.yml'), module=digest(home/module))}
     key = Ed25519PrivateKey.generate()
     metadata = {'distribution.source':str(feed),'distribution.ed25519':key.public_key().public_bytes_raw().hex()}
@@ -40,7 +40,7 @@ def exercise(root, build):
         raw=json.dumps(item).encode()
         sha=hashlib.sha256(raw).hexdigest()
         if name!='b.denied':
-            grant['revisions']=[sha+'/'+grant['module']]
+            grant['identities']=[sha+'/'+grant['module']]
         info=json.dumps(dict(id=name,version='2.0.0',platform='windows',files={'plugin.yml':sha,dll:grant['module']})).encode()
         sig=key.sign(info)
         catalog[name]=dict(manifest=info.decode(),signature=sig.hex())
@@ -82,7 +82,7 @@ def exercise(root, build):
                 u.SendMessageW(listing,0x100,32,0)
                 click(36)
                 wait(lambda:'更新完成：1 项' in text(38))
-                assert '已排队' in text(18)
+                assert '启动成功' in text(18),text(18)
             elif step==1:
                 click(37)
                 wait(lambda:'更新完成：4 项' in text(38))

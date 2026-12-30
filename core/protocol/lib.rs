@@ -108,18 +108,3 @@ pub fn request(
         _ => Err(InvalidData.into()),
     }
 }
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Change {
-    pub id: String,
-    pub current: String,
-    pub operation: String,
-    #[serde(default)]
-    pub files: std::collections::BTreeMap<String, String>,
-}
-#[derive(serde::Deserialize, serde::Serialize)]
-pub struct Revision {
-    pub caller: String,
-    pub change: Change,
-}

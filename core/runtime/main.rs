@@ -2,13 +2,14 @@
 
 mod router;
 use libloading::Library;
-use plughelm_protocol::{ACTION, EXIT, HELLO, Reply, START, WAIT, catalog, serve};
+use plughelm_protocol::{ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, serve};
 use std::{
     collections::BTreeMap,
     fs::{File, TryLockError},
     io,
     path::Path,
     process,
+    sync::Mutex,
 };
 
 type Entry = unsafe extern "C" fn(u32, *const u8, usize) -> i32;
@@ -56,17 +57,80 @@ fn invoke(entry: Entry, op: u32, s: &str) -> Reply {
     }
 }
 
-fn finish(apps: &mut BTreeMap<String, Instance>) -> Reply {
-    router::close();
-    let mut failed = false;
-    for (_, app) in std::mem::take(apps) {
-        if invoke(app.entry, 3, "").is_err() {
-            // Never unload code with outstanding callbacks.
-            std::mem::forget(app.module);
-            failed = true;
+// One owner for native handles. A failed STOP is quarantined until process exit.
+#[derive(Default)]
+struct Instances {
+    running: BTreeMap<String, Instance>,
+    blocked: std::collections::BTreeSet<String>,
+}
+static INSTANCES: std::sync::LazyLock<Mutex<Instances>> =
+    std::sync::LazyLock::new(Default::default);
+impl Instances {
+    fn start(&mut self, root: &Path, pkg: &catalog::Package) -> Reply {
+        if self.running.contains_key(&pkg.id) || self.blocked.contains(&pkg.id) {
+            return Err("already_running");
         }
+        pkg.verify_for_load(root)?;
+        let instance = Instance::start(pkg).inspect_err(|_| router::failed(pkg.clone()))?;
+        self.running.insert(pkg.id.clone(), instance);
+        Ok(String::new())
     }
-    if failed {
+    fn stop(&mut self, id: &str) -> Reply {
+        if self.blocked.contains(id) {
+            return Err("cleanup_failed");
+        }
+        if let Some(instance) = self.running.remove(id)
+            && invoke(instance.entry, 3, "").is_err()
+        {
+            std::mem::forget(instance.module);
+            self.blocked.insert(id.to_owned());
+            return Err("cleanup_failed");
+        }
+        Ok(String::new())
+    }
+}
+
+fn lifecycle(token: u64, caller: &catalog::Package, id: &str, start: Option<bool>) -> Reply {
+    let mut instances = INSTANCES.try_lock().map_err(|_| "busy")?;
+    router::ensure_idle(token)?;
+    let root = catalog::root().map_err(|_| "catalog_io")?;
+    let apps = catalog::discover_packages(&root)?;
+    if !instances.running.contains_key(&caller.id)
+        || !apps
+            .iter()
+            .any(|p| p.entry == caller.entry && p.ticket() == caller.ticket())
+    {
+        return Err("not_authorized");
+    }
+    caller.verify_for_load(&root)?;
+    let Some(start) = start else {
+        return catalog::scope(&root, caller, id);
+    };
+    let path = caller.grant.targets.get(id).ok_or("not_authorized")?;
+    let pkg = apps
+        .iter()
+        .find(|p| p.id == id && p.entry.is_some())
+        .ok_or("not_authorized")?;
+    let folder = root.join("plugins").join(path).join("app");
+    if pkg.entry.as_deref().and_then(Path::parent) != Some(&folder) {
+        return Err("not_authorized");
+    }
+    if start {
+        instances.start(&root, pkg)
+    } else {
+        pkg.verify_for_load(&root)?;
+        router::detach(id)?;
+        instances.stop(id)
+    }
+}
+
+fn finish() -> Reply {
+    let mut apps = INSTANCES.lock().unwrap();
+    router::close();
+    for id in apps.running.keys().cloned().collect::<Vec<_>>() {
+        let _ = apps.stop(&id);
+    }
+    if !apps.blocked.is_empty() {
         Err("cleanup_failed")
     } else {
         Ok(String::new())
@@ -94,7 +158,6 @@ fn main() -> io::Result<()> {
     let mut ready = false;
     let root = catalog::root()?;
     let mut session = None;
-    let mut apps = BTreeMap::new();
     let result = serve(|op, data| match op {
         HELLO if !ready => {
             ready = true;
@@ -111,19 +174,14 @@ fn main() -> io::Result<()> {
                 .iter()
                 .find(|app| app.entry.is_some() && app.ticket() == data)
                 .ok_or("not_authorized")?;
-            if apps.contains_key(&pkg.id) {
-                return Err("already_running");
-            }
-            pkg.verify_for_load(&root)?;
-            let instance = Instance::start(pkg).inspect_err(|_| router::failed(pkg.clone()))?;
-            apps.insert(pkg.id.clone(), instance);
-            Ok(String::new())
+            INSTANCES.lock().unwrap().start(&root, pkg)
         }
+        LIST => router::list(),
         ACTION => router::action(data),
         WAIT => router::wait(),
-        EXIT => finish(&mut apps).and_then(|_| router::take_revisions()),
+        EXIT => finish(),
         _ => Err("unsupported"),
     });
-    finish(&mut apps).map_err(io::Error::other)?;
+    finish().map_err(io::Error::other)?;
     result
 }

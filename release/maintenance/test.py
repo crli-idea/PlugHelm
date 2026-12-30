@@ -39,6 +39,8 @@ def exercise(old, archive, descriptor, tmp):
         prefix = 'plugins/'+release['path']+'/app/'
         spec = yaml.safe_load(z.read(prefix+'plugin.yml'))
         expected = {p:z.read(p) for p in ['plughelm.exe','plughelm-runtime.exe',prefix+'plugin.yml',prefix+spec['entry']]}
+        if (base/release['helper']).exists():
+            expected[release['helper']]=z.read(release['helper'])
     assert spec['version'] == release['version']
     home = (base/prefix).parent
     (home/'config.yml').write_bytes(b'# user preferences\nsources: {}\n')
@@ -70,10 +72,11 @@ def exercise(old, archive, descriptor, tmp):
         out.write(b'x')
     assert b'archive digest' in install()
     shutil.copyfile(archive,package)
-    # Deny rename of the last executable, after the App and first executable switched.
+    # Hold one executable open after earlier files have switched.
     win=c.windll.kernel32
     win.CreateFileW.restype=c.c_void_p
-    block=win.CreateFileW(str(base/'plughelm-runtime.exe'),0x80000000,1,0,3,0,0)
+    locked=release['helper'] if release['helper'] in expected else 'plughelm-runtime.exe'
+    block=win.CreateFileW(str(base/locked),0x80000000,1,0,3,0,0)
     assert block and block!=c.c_void_p(-1).value
     try:
         install()

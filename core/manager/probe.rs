@@ -77,21 +77,13 @@ impl Runtime {
     }
 
     pub fn finish(&mut self) -> Reply {
-        self.shutdown(false)
-    }
-    pub fn shutdown(&mut self, commit: bool) -> Reply {
         let pid = self.child.id().to_string();
         let ack = self.call(EXIT, "");
         self.sender.take();
         let deadline = Instant::now() + TIMEOUT;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
-                return if let Ok(ref body) = ack
-                    && status.success()
-                {
-                    if commit && !body.is_empty() {
-                        let _ = super::revisions::commit(body);
-                    }
+                return if ack.is_ok() && status.success() {
                     Ok(pid)
                 } else {
                     Err("runtime_unavailable")

@@ -16,15 +16,9 @@ use std::{
 
 // Instance-only request; the Manager pipe never carries provider data.
 const QUERY: u8 = 9;
-const REVISE: u8 = 10;
-static QUEUE: Mutex<Vec<plughelm_protocol::Revision>> = Mutex::new(Vec::new());
-pub fn take_revisions() -> Reply {
-    let changes = std::mem::take(&mut *QUEUE.lock().unwrap());
-    if changes.is_empty() {
-        return Ok(String::new());
-    }
-    serde_json::to_string(&changes).map_err(|_| "catalog_io")
-}
+const SCOPE: u8 = 11;
+const STOP_INSTANCE: u8 = 12;
+const START_INSTANCE: u8 = 13;
 
 #[repr(C)]
 struct Query {
@@ -83,13 +77,16 @@ impl Context {
                 busy: Mutex::new(()),
             },
         );
+        registry.apps.retain(|p| p.id != app.id);
         registry.apps.push(app);
     }
 }
 pub fn failed(mut app: Package) {
     app.inactive("failed");
     // Keep failures visible but never give them a route.
-    LIVE.write().unwrap().apps.push(app);
+    let mut registry = LIVE.write().unwrap();
+    registry.apps.retain(|p| p.id != app.id);
+    registry.apps.push(app);
 }
 pub fn close() {
     CLOSED.store(true, Ordering::Release);
@@ -179,79 +176,18 @@ impl Registry {
         // A synchronous cycle must revisit a busy target; never wait on its lock.
         invoke(route.entry, 2, key)
     }
-    fn request(&self, token: u64, op: u8, data: &str) -> Reply {
+    fn caller(&self, token: u64) -> Result<&Package, &'static str> {
         let (id, _) = self
             .routes
             .iter()
             .find(|(_, r)| r.token == token)
             .ok_or("stopped")?;
-        let (caller, _) = self.route(id).ok_or("stopped")?;
+        self.route(id).map(|(p, _)| p).ok_or("stopped")
+    }
+    fn request(&self, token: u64, op: u8, data: &str) -> Reply {
+        let caller = self.caller(token)?;
         let access = &caller.grant.access;
         match op {
-            REVISE if access.contains("revise") => {
-                let change: plughelm_protocol::Change =
-                    serde_json::from_str(data).map_err(|_| "invalid_action")?;
-                if !matches!(
-                    change.operation.as_str(),
-                    "install" | "replace" | "rollback" | "remove" | "status"
-                ) || (change.operation == "install" && !change.current.is_empty())
-                {
-                    return Err("invalid_action");
-                }
-                let root = catalog::root().map_err(|_| "catalog_io")?;
-                catalog::revision_target(&root, caller, &change)?;
-                let cache = root.join(".revisions").join(&change.id);
-                if change.operation == "status" {
-                    let f = cache.join("result");
-                    if !f.exists() {
-                        return Ok(String::new());
-                    }
-                    if f.canonicalize().ok().as_ref() != Some(&f)
-                        || !f.metadata().is_ok_and(|m| m.len() <= 16)
-                    {
-                        return Err("catalog_io");
-                    }
-                    let value = std::fs::read_to_string(f).map_err(|_| "catalog_io")?;
-                    return match value.as_str() {
-                        "installed" | "ready" | "trial" | "restored" | "failed" | "applied"
-                        | "rejected" => Ok(value),
-                        _ => Err("catalog_io"),
-                    };
-                }
-                if change.operation == "rollback" {
-                    let backup = cache.join("previous");
-                    if backup.canonicalize().ok().as_ref() != Some(&backup) {
-                        return Err("unavailable");
-                    }
-                    catalog::revision(&root, &backup, &change.id)?;
-                }
-                if matches!(change.operation.as_str(), "replace" | "install") {
-                    let home = caller
-                        .entry
-                        .as_ref()
-                        .and_then(|e| e.parent())
-                        .and_then(|a| a.parent())
-                        .ok_or("not_authorized")?;
-                    let stage = home.join("data").join("outbox").join(&change.id);
-                    if stage.canonicalize().ok().as_ref() != Some(&stage) {
-                        return Err("not_authorized");
-                    }
-                    catalog::revision(&root, &stage, &change.id)?;
-                }
-                let mut queue = QUEUE.lock().unwrap();
-                if queue.len() >= 32 || queue.iter().any(|x| x.change.id == change.id) {
-                    return Err("busy");
-                }
-                queue.push(plughelm_protocol::Revision {
-                    caller: caller.ticket(),
-                    change,
-                });
-                if !serde_json::to_vec(&*queue).is_ok_and(|v| v.len() <= 65536) {
-                    queue.pop();
-                    return Err("catalog_too_large");
-                }
-                Ok(String::new())
-            }
             LIST if access.contains("list") => self.list(caller),
             PROBE if access.contains("probe") => Ok(std::process::id().to_string()),
             QUERY if access.contains("call") => self.query(caller, data),
@@ -265,6 +201,66 @@ impl Registry {
             _ => Err("not_authorized"),
         }
     }
+}
+
+pub fn list() -> Reply {
+    let live = LIVE.try_read().map_err(|_| "busy")?;
+    catalog::encode(&catalog::listing(
+        &catalog::root().map_err(|_| "catalog_io")?,
+        &live.apps,
+    )?)
+}
+
+// The write lock excludes in-flight actions. Drop it before calling foreign code.
+pub fn ensure_idle(token: u64) -> Reply {
+    let live = LIVE.try_write().map_err(|_| "busy")?;
+    live.caller(token)?;
+    Ok(String::new())
+}
+
+pub fn detach(id: &str) -> Reply {
+    let mut live = LIVE.try_write().map_err(|_| "busy")?;
+    if live
+        .apps
+        .iter()
+        .any(|p| p.id == id && p.grant.access.contains("exit"))
+        && !live
+            .apps
+            .iter()
+            .any(|p| p.id != id && p.status == "ready" && p.grant.access.contains("exit"))
+    {
+        return Err("not_authorized");
+    }
+    live.routes.remove(id);
+    live.apps.retain(|p| p.id != id);
+    Ok(String::new())
+}
+
+fn dispatch(token: u64, op: u8, data: &str) -> Reply {
+    let live = LIVE.try_read().map_err(|_| "busy")?;
+    if !matches!(op, SCOPE | STOP_INSTANCE | START_INSTANCE) {
+        return live.request(token, op, data);
+    }
+    let caller = live.caller(token)?;
+    if !caller.grant.access.contains("lifecycle")
+        || caller.id == data
+        || !catalog::key(data)
+        || !data.contains('.')
+    {
+        return Err("not_authorized");
+    }
+    let caller = caller.clone();
+    drop(live);
+    super::lifecycle(
+        token,
+        &caller,
+        data,
+        match op {
+            STOP_INSTANCE => Some(false),
+            START_INSTANCE => Some(true),
+            _ => None,
+        },
+    )
 }
 
 pub fn action(data: &str) -> Reply {
@@ -283,7 +279,11 @@ unsafe extern "C" fn request(
         || len > 65536
         || cap > 65536
         || op > 255
-        || (len > 0 && (!matches!(op as u8, ACTION | QUERY | REVISE) || input.is_null()))
+        || (len > 0
+            && (!matches!(
+                op as u8,
+                ACTION | QUERY | SCOPE | STOP_INSTANCE | START_INSTANCE
+            ) || input.is_null()))
         || (cap > 0 && output.is_null())
     {
         return -1;
@@ -296,8 +296,7 @@ unsafe extern "C" fn request(
     let Ok(text) = std::str::from_utf8(bytes) else {
         return -1;
     };
-    let Ok(live) = LIVE.try_read() else { return -3 };
-    let result = match live.request(token, op as u8, text) {
+    let result = match dispatch(token, op as u8, text) {
         Ok(result) if result.len() <= cap => result,
         Ok(_) | Err("catalog_too_large") => return -7,
         Err("not_authorized") => return -2,

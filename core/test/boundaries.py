@@ -40,7 +40,8 @@ def main():
         rules = COMMON.copy()
         if directory == core:
             rules += [r"(?i)management\.open|plughelm[._-](?:tray|control|update)\b|(?:apps|plugins)/[a-z]+/src",
-                      r"(?i)windows[-_]sys|托盘|壁纸|截图|网络盘"]
+                      r"(?i)windows[-_]sys|托盘|壁纸|截图|网络盘",
+                      r"(?i)\.revisions|\brevise\b|\brollback\b|installed-|outbox|platform\.json|helper_sha256|update\.exe"]
         else:
             rules += [r'(?i)plughelm(?:-runtime)?\.exe|[.][.]/(?:[.][.]/)?(?:core|plugins)/',
                       r'(?i)Library::new\(|LoadLibrary[AW]?\(']
