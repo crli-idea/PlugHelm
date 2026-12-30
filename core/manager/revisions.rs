@@ -125,18 +125,21 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
         .ok_or(io::Error::other("revoked"))?;
     let c = job.change;
     let id = &c.id;
-    require(catalog::key(id) && id.contains('.') && id != &caller.id)?;
-    let target = caller
-        .grant
-        .targets
-        .get(id)
-        .ok_or(io::Error::other("no_target"))?
-        .clone();
-    let active = location(
-        root,
-        &target,
-        c.current.is_empty() && c.operation == "replace",
-    )?;
+    let target = catalog::revision_target(root, caller, &c).map_err(io::Error::other)?;
+    let replace = matches!(c.operation.as_str(), "replace" | "install");
+    let cache = folder(&folder(root, ".revisions")?, id)?;
+    let installer = cache.join("installer");
+    let first = c.operation == "install"
+        && !caller.grant.targets.contains_key(id)
+        && !installer.try_exists()?;
+    require(c.operation != "install" || c.current.is_empty())?;
+    // A failed first download must not reserve an ID or leave an empty plugin directory.
+    let active = if first {
+        plain(&root.join("plugins"))?;
+        root.join("plugins").join(&target).join("app")
+    } else {
+        location(root, &target, c.current.is_empty() && replace)?
+    };
     let old = inventory(&active)?;
     let existing = apps.iter().find(|p| &p.id == id);
     if old.is_empty() {
@@ -154,14 +157,13 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
             )?;
         }
     }
-    let cache = folder(&folder(root, ".revisions")?, id)?;
     for marker in ["plan", "trial", "testing", "old"] {
         require(!cache.join(marker).try_exists()?)?;
     }
     let incoming = cache.join("incoming");
     safe_remove(&incoming)?;
     let next = match c.operation.as_str() {
-        "replace" => {
+        "install" | "replace" => {
             let home = caller
                 .entry
                 .as_ref()
@@ -174,9 +176,7 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
             plain(&data)?;
             let out = data.join("outbox");
             plain(&out)?;
-            let path = out.join(id);
-            require(!c.files.is_empty() && inventory(&path)? == c.files)?;
-            path
+            out.join(id)
         }
         "rollback" => cache.join("previous"),
         "remove" if !old.is_empty() => PathBuf::new(),
@@ -190,7 +190,7 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
     let mut trial = false;
     if c.operation != "remove" {
         plan.next = inventory(&next)?;
-        require(!plan.next.is_empty())?;
+        require(!plan.next.is_empty() && (!replace || plan.next == c.files))?;
         fs::create_dir(&incoming)?;
         for file in plan.next.keys() {
             put(&incoming.join(file), &fs::read(next.join(file))?)?;
@@ -206,7 +206,7 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
             )?;
         }
         trial = candidate.entry.is_some();
-        if c.operation == "replace" {
+        if replace {
             require(candidate.version != c.current)?;
         }
     }
@@ -216,6 +216,14 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
         fs::remove_file(&tmp)?;
     }
     put(&tmp, &serde_json::to_vec(&plan)?)?;
+    if first {
+        let leaf = active.parent().unwrap();
+        fs::create_dir(leaf)?;
+        if let Err(e) = put(&installer, caller.id.as_bytes()) {
+            let _ = fs::remove_dir(leaf);
+            return Err(e);
+        }
+    }
     fs::rename(tmp, &record)?;
     if !plan.old.is_empty() {
         require(inventory(&active)? == plan.old)?;
@@ -223,6 +231,15 @@ fn switch(root: &Path, job: Revision) -> io::Result<()> {
     }
     if !plan.next.is_empty() {
         fs::rename(incoming, &active)?;
+        // Verify the final path before reporting success, including disabled installs.
+        if !inventory(&active).is_ok_and(|files| files == plan.next) {
+            fs::rename(&active, cache.join("rejected-install"))?;
+            if !plan.old.is_empty() {
+                fs::rename(cache.join("old"), &active)?;
+            }
+            fs::remove_file(&record)?;
+            return Err(io::Error::other("installed_digest_mismatch"));
+        }
     }
     if trial {
         fs::rename(record, cache.join("trial"))
@@ -278,13 +295,14 @@ pub fn commit(body: &str) -> io::Result<()> {
             continue;
         }
         let cache = folder(&folder(&root, ".revisions")?, &id)?;
+        let installing = job.change.operation == "install";
         if switch(&root, job).is_err() {
             outcome(&cache, "rejected");
             ok = false;
         } else if cache.join("trial").exists() {
             outcome(&cache, "trial");
         } else {
-            outcome(&cache, "applied");
+            outcome(&cache, if installing { "installed" } else { "applied" });
         }
     }
     require(ok)

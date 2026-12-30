@@ -45,11 +45,12 @@ int plughelm_v1(unsigned op,const uint8_t *p,size_t n){
             name=identity,entry=dll.name,abi=1,mode='resident',actions={'go':'Go'},access=['revise'] if payload else [])))
         return dict(manifest=sha(m),module=sha(dll))
     enabled={target:package(home/'app',target,'1')}
-    def session(action='',version='',denied=False,quit=True):
-        hashes={p.name:sha(p) for p in candidate.iterdir()} if action=='replace' else {}
+    def session(action='',version='',denied=False,quit=True,registered=True,corrupt=False):
+        hashes={p.name:sha(p) for p in candidate.iterdir()} if action in ('replace','install') else {}
+        if corrupt: hashes['plugin.yml']='0'*64
         data=json.dumps(dict(id=target,current=version,operation=action,files=hashes))
         g=package(client/'app','sample.client','1',payload=data)
-        enabled['sample.client']=dict(**g,access=['revise'],targets={target:'leaf'})
+        enabled['sample.client']=dict(**g,access=['revise'],targets={target:'leaf'} if registered else {})
         config=root/'config.yml'
         original=json.dumps(dict(enabled=enabled)).encode()
         config.write_bytes(original)
@@ -105,6 +106,29 @@ int plughelm_v1(unsigned op,const uint8_t *p,size_t n){
     session('replace','')
     assert session()==('3','disabled')
     print('PASS rejected startup recovery, disabled install, replacement and removal')
+    # A brand-new ID is chosen after the manager and caller configuration exist.
+    import secrets
+    session('replace','3',denied=True,registered=False)
+    target='sample.'+secrets.token_hex(6)
+    candidate=client/'data'/'outbox'/target
+    candidate.mkdir()
+    package(candidate,target,'1')
+    session('install',registered=False,quit=False)
+    assert not session(registered=False)
+    session('install',registered=False,corrupt=True)
+    assert not (root/'plugins'/('installed-'+target)).exists()
+    assert not (root/'.revisions'/target/'installer').exists()
+    session('install',registered=False)
+    assert session(registered=False)==('1','disabled')
+    package(candidate,target,'2')
+    session('replace','1',registered=False,corrupt=True)
+    assert session(registered=False)==('1','disabled')
+    session('replace','1',registered=False)
+    assert session(registered=False)==('2','disabled')
+    session('rollback','2',registered=False)
+    assert session(registered=False)==('1','disabled')
+    print('PASS new ID with no mapping, no implicit activation, SHA-256 mismatch, update and rollback')
+
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as d:
         exercise(Path(sys.argv[1]).resolve(),Path(d).resolve())

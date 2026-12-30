@@ -166,48 +166,70 @@ fn inspect(blob: Vec<u8>) -> Result<Option<Candidate>> {
         },
     }))
 }
-fn scan(source: &str, target: &str) -> Result<(Vec<String>, Option<Candidate>)> {
+pub(super) fn choices(source: &str) -> Result<Option<Vec<super::Choice>>> {
     let store = Storage::open(source, None)?;
     let assets = assets(&store)?;
-    if assets.iter().any(|a| a.name == "index.json") && matches!(store, Storage::Github(..)) {
-        return Ok((vec![], None));
+    if assets.iter().any(|a| a.name == "index.json") {
+        return Ok(None);
     }
-    let mut ids = BTreeSet::new();
-    let mut selected = None;
-    let mut left = 256 * 1024 * 1024;
-    let mut count = 0;
-    for asset in assets
+    let mut out = Vec::new();
+    for a in assets
         .into_iter()
         .filter(|a| a.name.to_ascii_lowercase().ends_with(".zip") && simple(&a.name))
     {
+        let hash = match &store {
+            Storage::Github(..) => a
+                .digest
+                .and_then(|d| d.strip_prefix("sha256:").map(str::to_owned)),
+            Storage::Local(_) => Some(format!(
+                "{:x}",
+                Sha256::digest(store.read(&a.name, 129 * 1024 * 1024)?)
+            )),
+        };
+        if let Some(hash) = hash.filter(|s| super::key(s).is_ok()) {
+            out.push(super::Choice {
+                label: a.name,
+                hash,
+                ordinary: true,
+            });
+        }
+    }
+    if out.is_empty() {
+        return Err("没有带 SHA-256 的可安装 ZIP。");
+    }
+    if out.len() > 64 {
+        return Err("发布附件过多。");
+    }
+    Ok(Some(out))
+}
+pub(super) fn download(source: &str, choice: &super::Choice) -> Result<Option<Candidate>> {
+    let blob = Storage::open(source, None)?.read(&choice.label, 129 * 1024 * 1024)?;
+    if !choice
+        .hash
+        .eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&blob)))
+    {
+        return Err("ZIP 的 SHA-256 不符，请重新读取仓库。");
+    }
+    inspect(blob)
+}
+pub(super) fn find(source: &str, id: &str) -> Result<Candidate> {
+    let mut selected = None;
+    let mut total = 0;
+    for choice in choices(source)?.ok_or("发布源已变化，请重新读取。")? {
         if crate::service::STOP.load(std::sync::atomic::Ordering::Acquire) {
             return Err("已停止。");
         }
-        count += 1;
-        if count > 32 {
-            return Err("单次最多读取 32 个 ZIP。");
-        }
-        let blob = store.read(&asset.name, left.min(129 * 1024 * 1024))?;
-        left -= blob.len() as u64;
-        if let Some(expected) = asset.digest
-            && expected != format!("sha256:{:x}", Sha256::digest(&blob))
-        {
-            return Err("GitHub 附件摘要不符。");
-        }
-        if let Some(pkg) = inspect(blob)? {
-            if !ids.insert(pkg.release.id.clone()) {
-                return Err("多个附件声明了同一插件 ID。");
+        if let Some(pkg) = download(source, &choice)? {
+            if let Package::Ordinary(blob) = &pkg.package {
+                total += blob.len();
             }
-            if pkg.release.id == target {
-                selected = Some(pkg);
+            if total > 256 * 1024 * 1024 {
+                return Err("本次检查的包过大。");
+            }
+            if pkg.release.id == id && selected.replace(pkg).is_some() {
+                return Err("多个附件声明了同一插件 ID。");
             }
         }
     }
-    Ok((ids.into_iter().collect(), selected))
-}
-pub(super) fn list(source: &str) -> Result<Vec<String>> {
-    Ok(scan(source, "")?.0)
-}
-pub(super) fn find(source: &str, id: &str) -> Result<Candidate> {
-    scan(source, id)?.1.ok_or("发布中没有该插件。")
+    selected.ok_or("发布中没有该插件。")
 }

@@ -1,7 +1,7 @@
 use crate::{
     Result,
     settings::{Settings, Source},
-    source::{Batch, Discovery, discover},
+    source::{Batch, Candidate, Choice, Discovery, discover},
 };
 use semver::Version;
 use serde::Deserialize;
@@ -49,8 +49,9 @@ impl Session {
     pub fn outcome(&self, id: &str) -> &'static str {
         let body = serde_json::json!({"id":id,"current":"","operation":"status"});
         match self.request(10, &body.to_string()).as_deref() {
-            Ok(b"ready") => "上次变更已生效，应用启动成功。",
+            Ok(b"ready") => "安装后 SHA-256 核对通过，启动成功。",
             Ok(b"applied") => "上次离线包变更已完成。",
+            Ok(b"installed") => "已安装，落盘 SHA-256 核对通过。",
             Ok(b"failed") => "新版未能启动。下次启动时恢复旧包。",
             Ok(b"restored") => "上次变更异常，已恢复原包。请手动检查新版。",
             Ok(b"trial") => "新包等待启动验证。",
@@ -121,11 +122,12 @@ pub enum Job {
 }
 pub struct Lookup {
     pub source: String,
-    pub id: String,
+    pub choice: Option<Choice>,
     pub done: Box<dyn FnOnce(Result<Discovery>) + Send>,
 }
 pub enum Work {
     Lookup(Lookup),
+    Install(Source, Box<Candidate>),
     One(String, Job),
     Batch {
         install: bool,
@@ -246,7 +248,11 @@ impl Service {
                 }
                 attempt = Some((last, latest.clone()));
                 files = candidate.release.files;
-                "replace"
+                if current.is_empty() {
+                    "install"
+                } else {
+                    "replace"
+                }
             }
         };
         let body =
@@ -259,7 +265,11 @@ impl Service {
         Ok(Report::new(
             id,
             "已排队",
-            "已排队。正常退出后处理，重启后核对版本和状态。",
+            if operation == "install" {
+                "SHA-256 已核对，已排队。正常退出后安装。"
+            } else {
+                "已排队。正常退出后处理，重启后核对结果。"
+            },
         ))
     }
 }
@@ -300,6 +310,19 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
             }
         };
         let mut batch = Batch::default();
+        let request = match request {
+            Some(Work::Install(source, package)) => {
+                let id = package.release.id.clone();
+                if apps.contains_key(&id) {
+                    report(Report::new(&id, "冲突", "应用已存在，请刷新列表。"));
+                    None
+                } else {
+                    batch.selected = Some((source, package));
+                    Some(Work::One(id, Job::Install))
+                }
+            }
+            other => other,
+        };
         let mut perform = |id: &str, job| {
             report(Report::new(id, "处理中", "正在处理…"));
             let result = service
@@ -312,6 +335,7 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
             usize::from(failed)
         };
         match request {
+            Some(Work::Install(..)) => unreachable!(),
             Some(Work::Lookup(q)) => {
                 let pins: BTreeSet<_> = apps
                     .values()
@@ -327,7 +351,11 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
                 (q.done)(if pins.len() > 1 {
                     Err("同一仓库存在多个签名，请核对来源。")
                 } else {
-                    discover(&q.source, &q.id, pins.first().map(String::as_str))
+                    discover(
+                        &q.source,
+                        q.choice.as_ref(),
+                        pins.first().map(String::as_str),
+                    )
                 });
             }
             Some(Work::One(id, job)) => {

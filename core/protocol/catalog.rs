@@ -372,3 +372,54 @@ pub fn revision(root: &Path, dir: &Path, id: &str) -> Result<Package, &'static s
         Err("not_authorized")
     }
 }
+
+/// Resolve at request time and again under the Manager's offline lease. An
+/// unregistered package may only occupy its own new, disabled leaf.
+pub fn revision_target(
+    root: &Path,
+    caller: &Package,
+    change: &crate::Change,
+) -> Result<String, &'static str> {
+    let id = &change.id;
+    let denied = "not_authorized";
+    if !key(id) || !id.contains('.') || id == &caller.id || !caller.grant.access.contains("revise")
+    {
+        return Err(denied);
+    }
+    if let Some(path) = caller.grant.targets.get(id) {
+        return Ok(path.clone());
+    }
+    let rules = policy(root)?;
+    let leaf = format!("installed-{id}");
+    if rules.enabled.contains_key(id)
+        || rules.enabled.values().any(|g| {
+            g.targets.iter().any(|(k, v)| {
+                k == id
+                    || v.split('/')
+                        .next()
+                        .is_some_and(|d| d.eq_ignore_ascii_case(&leaf))
+            })
+        })
+    {
+        return Err(denied);
+    }
+    let owner = root.join(".revisions").join(id).join("installer");
+    if owner.try_exists().map_err(|_| denied)? {
+        if owner.canonicalize().ok().as_ref() != Some(&owner)
+            || fs::read_to_string(&owner).ok().as_ref() != Some(&caller.id)
+        {
+            return Err(denied);
+        }
+    } else if change.operation != "install"
+        || !change.current.is_empty()
+        || root
+            .join("plugins")
+            .join(&leaf)
+            .try_exists()
+            .map_err(|_| denied)?
+        || discover_packages(root)?.iter().any(|p| p.id == *id)
+    {
+        return Err(denied);
+    }
+    Ok(leaf)
+}

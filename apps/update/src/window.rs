@@ -2,7 +2,7 @@ use crate::{
     Reports, Result, resize,
     service::{Job, Lookup, Session, Work},
     settings::{Settings, Source, address},
-    source::Discovery,
+    source::{Choice, Discovery},
 };
 use std::{
     path::PathBuf,
@@ -105,6 +105,8 @@ struct View {
     selected: String,
     confirm: Option<(usize, String)>,
     search: Option<Search>,
+    choices: Vec<Choice>,
+    repository: String,
 }
 impl View {
     fn text(&self, id: i32) -> String {
@@ -122,6 +124,8 @@ impl View {
         self.selected = id;
         let adding = self.selected.is_empty();
         self.search = None;
+        self.choices.clear();
+        self.repository.clear();
         unsafe {
             SendMessageW(GetDlgItem(self.h, 29), CB_RESETCONTENT, 0, 0);
         }
@@ -134,7 +138,14 @@ impl View {
                 "检查更新"
             },
         );
-        self.set(16, if adding { "添加" } else { "保存设置" });
+        self.set(
+            16,
+            if adding {
+                "下载安装"
+            } else {
+                "保存设置"
+            },
+        );
         unsafe {
             ShowWindow(
                 GetDlgItem(self.h, 24),
@@ -424,12 +435,26 @@ impl View {
 
     fn lookup(&mut self, id: String) -> Result<()> {
         let source = address(&self.text(12))?;
+        let choice = if id.is_empty() {
+            None
+        } else {
+            if self.repository != source {
+                return Err("仓库已更改，请重新读取。");
+            }
+            Some(
+                self.choices
+                    .iter()
+                    .find(|c| c.label == id)
+                    .ok_or("请先选择插件。")?
+                    .clone(),
+            )
+        };
         let (tx, rx) = mpsc::channel();
         let reports = self.reports.clone();
         self.tx
             .try_send(Work::Lookup(Lookup {
                 source: source.clone(),
-                id: id.clone(),
+                choice,
                 done: Box::new(move |result| {
                     if tx.send(result).is_ok() {
                         reports.post(FOUND);
@@ -438,7 +463,14 @@ impl View {
             }))
             .map_err(|_| "任务队列繁忙。")?;
         self.search = Some(Search { source, id, rx });
-        self.set(18, "正在读取发布信息…");
+        self.set(
+            18,
+            if self.text(29).is_empty() {
+                "正在读取发布信息…"
+            } else {
+                "正在下载并核对 SHA-256…"
+            },
+        );
         Ok(())
     }
     fn found(&mut self) -> Result<()> {
@@ -458,12 +490,17 @@ impl View {
         }
         match reply? {
             Discovery::Choices(ids) => {
+                self.repository = q.source;
+                self.choices = ids
+                    .into_iter()
+                    .filter(|c| c.ordinary || !self.ids.contains(&c.label))
+                    .collect();
                 let list = unsafe { GetDlgItem(self.h, 29) };
                 let mut count = 0;
                 unsafe {
                     SendMessageW(list, CB_RESETCONTENT, 0, 0);
-                    for id in ids.iter().filter(|i| !self.ids.contains(i)) {
-                        SendMessageW(list, CB_ADDSTRING, 0, wide(id).as_ptr() as _);
+                    for choice in &self.choices {
+                        SendMessageW(list, CB_ADDSTRING, 0, wide(&choice.label).as_ptr() as _);
                         count += 1;
                     }
                     if count == 0 {
@@ -471,13 +508,20 @@ impl View {
                     }
                     SendMessageW(list, CB_SETCURSEL, 0, 0);
                 }
-                self.set(18, &format!("可添加 {count} 个插件。选好后点击「添加」。"));
+                self.set(18, &format!("可添加 {count} 项，选好后点击「下载安装」。"));
             }
-            Discovery::Verified(public) => {
+            Discovery::Verified(public, package) => {
+                let id = package.release.id.clone();
+                if self.ids.contains(&id) {
+                    return Err("该插件已在列表中，请直接更新。");
+                }
                 let mut draft = self.draft()?;
                 draft.public_key = public;
-                self.save(q.id, draft)?;
-                self.set(18, "已添加来源。点击「安装应用」提交安装。");
+                self.save(id, draft.clone())?;
+                self.tx
+                    .try_send(Work::Install(draft, package))
+                    .map_err(|_| "队列繁忙，请重试安装。")?;
+                self.set(18, "正在提交安装…");
             }
         }
         Ok(())
@@ -553,9 +597,6 @@ impl View {
             return Err("请刷新并选择应用。");
         }
         if w == 16 {
-            if self.selected.is_empty() && self.ids.contains(&id) {
-                return Err("此应用已在列表中，请选中它修改来源。");
-            }
             let draft = self.draft()?;
             if self.selected.is_empty() {
                 return self.lookup(id);
@@ -638,6 +679,8 @@ pub fn run(
             selected: String::new(),
             confirm: None,
             search: None,
+            choices: vec![],
+            repository: String::new(),
         };
         let mut m = MSG::default();
         if ready.send(()).is_ok() {

@@ -191,18 +191,15 @@ impl Registry {
             REVISE if access.contains("revise") => {
                 let change: plughelm_protocol::Change =
                     serde_json::from_str(data).map_err(|_| "invalid_action")?;
-                if change.id == caller.id
-                    || !caller.grant.targets.contains_key(&change.id)
-                    || !catalog::key(&change.id)
-                    || !change.id.contains('.')
-                    || !matches!(
-                        change.operation.as_str(),
-                        "replace" | "rollback" | "remove" | "status"
-                    )
+                if !matches!(
+                    change.operation.as_str(),
+                    "install" | "replace" | "rollback" | "remove" | "status"
+                ) || (change.operation == "install" && !change.current.is_empty())
                 {
-                    return Err("not_authorized");
+                    return Err("invalid_action");
                 }
                 let root = catalog::root().map_err(|_| "catalog_io")?;
+                catalog::revision_target(&root, caller, &change)?;
                 let cache = root.join(".revisions").join(&change.id);
                 if change.operation == "status" {
                     let f = cache.join("result");
@@ -216,9 +213,8 @@ impl Registry {
                     }
                     let value = std::fs::read_to_string(f).map_err(|_| "catalog_io")?;
                     return match value.as_str() {
-                        "ready" | "trial" | "restored" | "failed" | "applied" | "rejected" => {
-                            Ok(value)
-                        }
+                        "installed" | "ready" | "trial" | "restored" | "failed" | "applied"
+                        | "rejected" => Ok(value),
                         _ => Err("catalog_io"),
                     };
                 }
@@ -229,7 +225,7 @@ impl Registry {
                     }
                     catalog::revision(&root, &backup, &change.id)?;
                 }
-                if change.operation == "replace" {
+                if matches!(change.operation.as_str(), "replace" | "install") {
                     let home = caller
                         .entry
                         .as_ref()
@@ -240,11 +236,7 @@ impl Registry {
                     if stage.canonicalize().ok().as_ref() != Some(&stage) {
                         return Err("not_authorized");
                     }
-                    catalog::revision(
-                        &catalog::root().map_err(|_| "catalog_io")?,
-                        &stage,
-                        &change.id,
-                    )?;
+                    catalog::revision(&root, &stage, &change.id)?;
                 }
                 let mut queue = QUEUE.lock().unwrap();
                 if queue.len() >= 32 || queue.iter().any(|x| x.change.id == change.id) {

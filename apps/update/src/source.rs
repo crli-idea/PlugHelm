@@ -144,6 +144,7 @@ enum Package {
         index: String,
         signature: [u8; 64],
         storage: Storage,
+        blob: Option<Vec<u8>>,
     },
     Ordinary(Vec<u8>),
 }
@@ -164,16 +165,25 @@ impl Feed {
     }
 }
 #[derive(Default)]
-pub(crate) struct Batch(BTreeMap<String, Result<Feed>>);
+pub(crate) struct Batch {
+    feeds: BTreeMap<String, Result<Feed>>,
+    pub selected: Option<(Source, Box<Candidate>)>,
+}
 impl Batch {
     pub fn fetch(&mut self, id: &str, cfg: &Source) -> Result<Candidate> {
         cfg.validate(id)?;
+        if let Some((expected, candidate)) = self.selected.take() {
+            if &expected != cfg || candidate.release.id != id {
+                return Err("安装来源已变化。");
+            }
+            return Ok(*candidate);
+        }
         if cfg.public_key.is_empty() {
             return ordinary::find(&cfg.source, id);
         }
         let public = key(&cfg.public_key)?;
         let feed = self
-            .0
+            .feeds
             .entry(address(&cfg.source)?)
             .or_insert_with(|| Feed::open(&cfg.source, None))
             .as_ref()
@@ -212,6 +222,7 @@ impl Candidate {
         Ok(Self {
             release,
             package: Package::Signed {
+                blob: None,
                 storage: feed.storage.clone(),
                 index,
                 signature: sig,
@@ -221,6 +232,9 @@ impl Candidate {
     pub fn stage(&self, data: &Path, stopping: &std::sync::atomic::AtomicBool) -> Result<()> {
         let bytes;
         let blob = match &self.package {
+            Package::Signed {
+                blob: Some(blob), ..
+            } => blob,
             Package::Signed { storage, .. } => {
                 bytes = storage.read(&format!("{}.zip", self.release.id), 129 * 1024 * 1024)?;
                 &bytes
@@ -327,28 +341,35 @@ impl Candidate {
     }
 }
 
-/// First contact trusts the repository chosen by the user, never a changed key.
-pub(crate) enum Discovery {
-    Choices(Vec<String>),
-    Verified(String),
+#[derive(Clone)]
+pub(crate) struct Choice {
+    pub label: String,
+    pub hash: String,
+    pub ordinary: bool,
 }
-pub(crate) fn discover(source: &str, id: &str, pinned: Option<&str>) -> Result<Discovery> {
+pub(crate) enum Discovery {
+    Choices(Vec<Choice>),
+    Verified(String, Box<Candidate>),
+}
+pub(crate) fn discover(
+    source: &str,
+    selected: Option<&Choice>,
+    pinned: Option<&str>,
+) -> Result<Discovery> {
     let source = address(source)?;
-    // An existing signed source never falls back on signature failure.
     if pinned.is_none() {
-        let ids = ordinary::list(&source)?;
-        if !ids.is_empty() {
-            if id.is_empty() {
-                return Ok(Discovery::Choices(ids));
+        if let Some(choice) = selected {
+            if choice.ordinary {
+                let package =
+                    ordinary::download(&source, choice)?.ok_or("所选 ZIP 不含适用的插件。")?;
+                return Ok(Discovery::Verified(String::new(), Box::new(package)));
             }
-            if !ids.iter().any(|i| i == id) {
-                return Err("请重新读取仓库并选择插件。");
-            }
-            return Ok(Discovery::Verified(String::new()));
+        } else if let Some(items) = ordinary::choices(&source)? {
+            return Ok(Discovery::Choices(items));
         }
     }
     let feed = Feed::open(&source, None)?;
-    if id.is_empty() {
+    let Some(choice) = selected else {
         if feed.catalog.len() > 512 {
             return Err("仓库中的应用过多。");
         }
@@ -361,16 +382,24 @@ pub(crate) fn discover(source: &str, id: &str, pinned: Option<&str>) -> Result<D
                     && release.platform == std::env::consts::OS
                     && release.id == *id
                     && release.files.contains_key("plugin.yml"))
-                .then(|| id.clone())
+                .then(|| Choice {
+                    ordinary: false,
+                    label: id.clone(),
+                    hash: format!("{:x}", Sha256::digest(s.manifest.as_bytes())),
+                })
             })
             .collect();
         if choices.is_empty() {
             return Err("没有适用的 Windows 插件。");
         }
         return Ok(Discovery::Choices(choices));
-    }
+    };
+    let id = choice.label.as_str();
     if !valid_id(id) || !feed.catalog.contains_key(id) {
         return Err("请重新读取仓库并选择插件。");
+    }
+    if choice.hash != format!("{:x}", Sha256::digest(feed.catalog[id].manifest.as_bytes())) {
+        return Err("发布内容已变化，请重新读取仓库。");
     }
     let blob = feed.storage.read(&format!("{id}.zip"), 129 * 1024 * 1024)?;
     let mut zip = zip::ZipArchive::new(Cursor::new(&blob)).map_err(|_| "ZIP 格式错误。")?;
@@ -395,7 +424,11 @@ pub(crate) fn discover(source: &str, id: &str, pinned: Option<&str>) -> Result<D
     if pinned.is_some_and(|k| !k.eq_ignore_ascii_case(public)) {
         return Err("仓库签名密钥已变化，未添加。");
     }
-    let candidate = Candidate::verify(id, key(public)?, &feed)?;
+    let mut candidate = Candidate::verify(id, key(public)?, &feed)?;
     candidate.validate_zip(&blob, None)?;
-    Ok(Discovery::Verified(public.into()))
+    drop(zip);
+    if let Package::Signed { blob: cached, .. } = &mut candidate.package {
+        *cached = Some(blob);
+    }
+    Ok(Discovery::Verified(public.into(), Box::new(candidate)))
 }
