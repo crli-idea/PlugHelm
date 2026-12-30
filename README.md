@@ -19,7 +19,7 @@ Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行
 - 基础包：下载 PlugHelm-vX.Y.Z-windows-x64.zip，解压到新目录，双击 Start.cmd，核对授权后选择 Y。包含三个官方应用及独立组装工具。通过托盘 P 打开管理界面。
 - 自选组合：将可信的 [PlugHelm-Desktop.yml](release/collections/PlugHelm-Desktop.yml) 或 [PlugHelm-Base.yml](release/collections/PlugHelm-Base.yml) 拖到基础包内的 compose.exe 上。程序在 YAML 旁创建同名新目录。打开新目录里的 Start.cmd，并核对首次启动授权。也可以自己编写组合，见[组装说明](apps/update/README.md)。清单中的来源、公钥和权限均属于信任决策，不使用来历不明的组合。
 - 单独下载：PlugHelm-Core-windows-x64.zip 仅含 Manager 和 Runtime。以应用 ID 命名的 ZIP 每个只含一个 App 和签名。index.json 供更新器读取，不需要手动下载。
-- 更新：已有配置不可覆盖。已授权且随包声明来源的应用无需输入仓库或公钥。切换已启用应用仍需授权精确摘要，参见[安装与更新](apps/update/README.md)。
+- 更新：按[开发规范](docs/development.md#插件开发与更新)，插件开发和更新不得要求手工预授权。当前 v1 仍可能因目标或版本不在授权范围内拒绝切换，见[安装与更新](apps/update/README.md)。该限制尚未消除。
 
 以下仅适用于官方签名发行，不是第三方插件要求。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在对应仓库根目录以独立的 tools/sign.py 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
 
