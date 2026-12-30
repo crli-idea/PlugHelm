@@ -9,7 +9,7 @@ use std::{
     env, fs,
     io::{Cursor, Read},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -139,12 +139,14 @@ fn run(root: &Path, stage: &Path, runtime: Option<u32>) -> Result<()> {
     for name in ["plughelm.exe", "plughelm-runtime.exe"] {
         binaries.push((name, file(name)?));
     }
-    let saved = offline::install(root, id, manifest, module, binaries)?;
-    println!("Updated {version}, backup: {}", saved.display());
+    offline::install(root, id, manifest, module, binaries)?;
     if runtime.is_some() {
         Command::new(root.join("plughelm.exe"))
             .arg("--run")
             .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()?;
     }
     Ok(())

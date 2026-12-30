@@ -2,7 +2,7 @@ name: PlugHelm-Base
 sources:
   base:
     repository: crli-idea/PlugHelm
-    tag: v0.1.3
+    tag: v0.1.4
     public_key: 9324d63aba285ff7778e899ff66521dcfdbd08aca5a659f18d6699823af4ce63
 apps:
 - id: plughelm.control
@@ -38,7 +38,7 @@ apps:
     - plughelm.update/settings
     - plughelm.update/check
 - id: plughelm.update
-  version: 0.1.3
+  version: 0.1.4
   source: base
   path: PlugHelm/update
   grant:

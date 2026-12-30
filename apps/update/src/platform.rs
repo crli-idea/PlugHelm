@@ -13,7 +13,7 @@ use std::{
     io::{Cursor, Read, Write},
     os::windows::process::CommandExt,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::Ordering,
 };
 
@@ -114,6 +114,9 @@ pub fn execute(data: &Path, app: &App, job: Job) -> Result<Report> {
             .arg(root.canonicalize()?)
             .arg(std::process::id().to_string())
             .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .creation_flags(0x08000000)
             .spawn()?;
         // Don't announce queueing until the helper holds the Manager handle.

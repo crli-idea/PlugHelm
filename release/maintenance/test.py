@@ -50,7 +50,12 @@ def exercise(old, archive, descriptor, tmp):
 
     before = snapshot()
     def install(accept=False):
-        p=sp.run([exe,base],capture_output=True,timeout=15)
+        # The app's parent closes both pipes during shutdown. A successful
+        # transaction must not depend on being able to print to the console.
+        with sp.Popen([exe,base],stdout=sp.PIPE,stderr=sp.PIPE) as child:
+            child.stdout.close()
+            err=child.stderr.read()
+            p=sp.CompletedProcess(child.args,child.wait(15),None,err)
         assert (p.returncode==0)==accept,(p.returncode,p.stderr)
         if not accept:
             assert before==snapshot()
