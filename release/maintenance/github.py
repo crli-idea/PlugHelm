@@ -32,7 +32,7 @@ def exercise(home):
         wait(lambda:'更新完成' in field(dlg,38),30)
         print('queue',field(dlg,18),field(dlg,38),flush=True)
         assert '正常退出' in field(dlg,18)
-        assert updater.read_bytes()!=content
+        assert updater.read_bytes()==content
     finally:
         if p.poll() is None:
             call(p,4,4)
