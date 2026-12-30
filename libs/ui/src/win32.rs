@@ -140,6 +140,14 @@ impl<'a> Dialog<'a> {
         Ok(())
     }
 
+    /// Build a self-contained v1 App dialog inside Cargo's OUT_DIR.
+    /// Use from a trusted build script, targeting Windows with rc.exe or windres.
+    pub fn compile_app(self, body: Layout) -> Result<(), Error> {
+        let (rc, adapter) = self.resizable(body)?;
+        compile_resources(&rc, &adapter);
+        Ok(())
+    }
+
     pub fn resizable(self, mut body: Layout) -> Result<(String, String), Error> {
         let mut next = u16::MAX;
         assign_static_ids(&mut body, &mut next)?;
@@ -309,4 +317,45 @@ impl Control {
         };
         Ok(format!("{name} {prefix}{id}, {coords}{tail}"))
     }
+}
+
+fn compile_resources(layout: &str, adapter: &str) {
+    use std::{env, fs, path::PathBuf, process::Command};
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("run from a Cargo build script"));
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let object = out.join(if msvc { "dialog.res" } else { "dialog.o" });
+    fs::write(
+        out.join("dialog.manifest"),
+        include_bytes!("../native/dialog.manifest"),
+    )
+    .unwrap();
+    fs::write(
+        out.join("dialog.rc"),
+        format!("#include <windows.h>\n#include <commctrl.h>\n2 24 \"dialog.manifest\"\n{layout}"),
+    )
+    .unwrap();
+    let code = include_str!("../native/dialog.rs");
+    fs::write(
+        out.join("dialog.rs"),
+        format!("mod resize {{\n{adapter}\n}}\n{code}"),
+    )
+    .unwrap();
+    let mut compiler = if msvc {
+        let mut cmd = Command::new("rc.exe");
+        cmd.args(["/nologo", "/c65001", "/fo", "dialog.res", "dialog.rc"]);
+        cmd
+    } else {
+        let mut cmd = Command::new(env::var_os("WINDRES").unwrap_or_else(|| "windres".into()));
+        cmd.args(["-c", "65001", "-O", "coff", "dialog.rc", "dialog.o"]);
+        cmd
+    };
+    let status = compiler
+        .current_dir(out)
+        .status()
+        .expect("Windows resource compiler");
+    assert!(
+        status.success(),
+        "failed to compile dialog resources: {status}"
+    );
+    println!("cargo:rustc-link-arg={}", object.display());
 }

@@ -2,6 +2,22 @@
 
 用 Rust 组合表单、网格和按钮栏，生成 Windows 原生对话框资源。只依赖 Rust 标准库，不需要宿主或消息循环。默认只计算布局；`win32-rc` 特性提供 Windows 资源输出。Windows 和 Linux 都能生成资源，窗口运行在 Windows。
 
+## 在 Windows 原生 App 中直接使用
+
+[最小可运行测试](examples/native-app/)展示 Cargo 构建入口。把 dialog-layout 作为启用 win32-rc 的构建依赖，外部仓库使用固定 Git rev 和 Cargo.lock。窗口布局脚本调用 Dialog::compile_app，在 Cargo OUT_DIR 生成并编译资源及缩放代码。消费方只维护布局、消息处理和业务代码，无需提交生成物、复制窗口库或安装 Python。Windows 目标需要 rc.exe 或 windres（可用 WINDRES 指定路径）和[样例中的 windows-sys 特性](examples/native-app/Cargo.toml)。默认布局功能不执行资源编译。
+
+~~~rust
+pub mod ui {
+    include!(concat!(env!("OUT_DIR"), "/dialog.rs"));
+}
+~~~
+
+每个 DLL 单独编译这份适配代码，包含一个 v1 实例的绑定。入口用 ui::entry 分派；绑定只用于授权查询默认 DPI，停止后清理。创建窗口前用 ui::Dialog::new，窗口过程转交未处理消息给 ui::standard，消息泵调用 ui::input。GWLP_USERDATA 由缩放逻辑占用。应用在 UI 线程收到 DISMISS 时隐藏窗口，停止时由相同线程释放 Dialog。创建失败返回错误，不保留窗口或主题上下文。每个构建脚本只调用一次 compile_app；多个窗口和自定义资源仍可用下方的独立生成方式。
+
+~~~powershell
+cargo test --manifest-path libs/ui/examples/native-app/Cargo.toml --locked
+~~~
+
 ## 从一个独立窗口开始
 
 把本目录单独复制到开发环境，在该目录用支持 Rust 2024 的工具链执行：
