@@ -5,7 +5,7 @@ pub mod settings;
 pub mod source;
 mod window;
 type Result<T> = std::result::Result<T, &'static str>;
-use service::{Job, Report, STOP, Session, Work};
+use service::{Report, STOP, Session, Work};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 #[derive(Default)]
 struct Reports {
     hwnd: AtomicUsize,
-    messages: Mutex<BTreeMap<String, String>>,
+    messages: Mutex<BTreeMap<String, Report>>,
 }
 impl Reports {
     fn post(&self, msg: u32) -> bool {
@@ -32,7 +32,7 @@ impl Reports {
         self.messages
             .lock()
             .unwrap()
-            .insert(report.id, report.message);
+            .insert(report.id.clone(), report);
         self.post(window::RESULT);
     }
 }
@@ -128,9 +128,9 @@ pub unsafe extern "C" fn plughelm_v1(op: u32, data: *const u8, len: usize) -> i3
                 b"settings" => app.show(),
                 b"check" => app
                     .tx
-                    .try_send(Work {
-                        id: String::new(),
-                        job: Job::Check,
+                    .try_send(Work::Batch {
+                        install: false,
+                        checked: None,
                     })
                     .is_ok(),
                 _ => false,

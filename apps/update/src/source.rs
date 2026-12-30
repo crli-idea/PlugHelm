@@ -45,6 +45,7 @@ pub fn simple(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
+#[derive(Clone)]
 enum Storage {
     Local(PathBuf),
     Github(Client, String),
@@ -111,7 +112,7 @@ impl Storage {
         }
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Signed {
     manifest: String,
     signature: String,
@@ -123,24 +124,48 @@ pub struct Candidate {
     pub release: Release,
     storage: Storage,
 }
-impl Candidate {
-    pub fn fetch(id: &str, cfg: &Source) -> Result<Self> {
-        Self::fetch_at(id, cfg, None)
+struct Feed {
+    storage: Storage,
+    catalog: BTreeMap<String, Signed>,
+}
+impl Feed {
+    fn open(source: &str, tag: Option<&str>) -> Result<Self> {
+        let storage = Storage::open(source, tag)?;
+        let catalog = serde_json::from_slice(&storage.read("index.json", 1024 * 1024)?)
+            .map_err(|_| "发布索引格式错误。")?;
+        Ok(Self { storage, catalog })
     }
+}
+#[derive(Default)]
+pub(crate) struct Batch(BTreeMap<String, Result<Feed>>);
+impl Batch {
+    pub fn fetch(&mut self, id: &str, cfg: &Source) -> Result<Candidate> {
+        cfg.validate(id)?;
+        let public = key(&cfg.public_key)?;
+        let feed = self
+            .0
+            .entry(cfg.source.clone())
+            .or_insert_with(|| Feed::open(&cfg.source, None))
+            .as_ref()
+            .map_err(|e| *e)?;
+        Candidate::verify(id, public, feed)
+    }
+}
+impl Candidate {
     pub fn fetch_at(id: &str, cfg: &Source, tag: Option<&str>) -> Result<Self> {
         cfg.validate(id)?;
-        if cfg.source.is_empty() {
-            return Err("没有可用的更新来源。");
-        }
-        let storage = Storage::open(&cfg.source, tag)?;
         let public = key(&cfg.public_key)?;
-        let mut catalog: BTreeMap<String, Signed> =
-            serde_json::from_slice(&storage.read("index.json", 1024 * 1024)?)
-                .map_err(|_| "发布索引格式错误。")?;
+        Self::verify(id, public, &Feed::open(&cfg.source, tag)?)
+    }
+    fn verify(id: &str, public: [u8; 32], feed: &Feed) -> Result<Self> {
         let Signed {
             manifest: index,
             signature,
-        } = catalog.remove(id).ok_or("发布索引中没有此应用。")?;
+        } = feed
+            .catalog
+            .get(id)
+            .cloned()
+            .ok_or("发布索引中没有此应用。")?;
         if index.len() > 65536 || signature.len() != 128 || !signature.is_ascii() {
             return Err("发布签名或清单长度无效。");
         }
@@ -166,7 +191,7 @@ impl Candidate {
         }
         Ok(Self {
             release,
-            storage,
+            storage: feed.storage.clone(),
             index,
             signature: sig,
         })

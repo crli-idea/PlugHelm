@@ -41,7 +41,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                     PostMessageW(h, CLICK, 10, 0);
                 }
             }
-            WM_COMMAND if matches!(w, 11 | 16 | 20..=24 | 28) => {
+            WM_COMMAND if matches!(w, 11 | 16 | 20..=24 | 28 | 35..=37) => {
                 PostMessageW(h, CLICK, w, 0);
             }
             _ => return 0,
@@ -57,8 +57,9 @@ fn columns(list: HWND) {
         let mut bounds = RECT::default();
         if GetClientRect(list, &mut bounds) != 0 {
             let width = bounds.right as isize;
-            SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, width * 63 / 100);
-            SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, width * 37 / 100);
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, width * 49 / 100);
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, width * 21 / 100);
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, 2, width * 30 / 100);
         }
     }
 }
@@ -70,9 +71,9 @@ fn setup_list(list: HWND) {
             list,
             LVM_SETEXTENDEDLISTVIEWSTYLE,
             0,
-            (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as _,
+            (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as _,
         );
-        for (i, title) in ["应用", "版本"].iter().enumerate() {
+        for (i, title) in ["应用", "版本", "更新"].iter().enumerate() {
             let mut text = wide(title);
             let column = LVCOLUMNW {
                 mask: LVCF_TEXT,
@@ -198,11 +199,77 @@ impl View {
         let history = self.reports.messages.lock().unwrap();
         self.set(
             18,
-            history
-                .get(&self.selected)
-                .or_else(|| history.get(""))
-                .map_or_else(|| self.session.outcome(&self.selected), String::as_str),
+            history.get(&self.selected).map_or_else(
+                || self.session.outcome(&self.selected),
+                |r| r.message.as_str(),
+            ),
         );
+    }
+    fn results(&self) {
+        let history = self.reports.messages.lock().unwrap();
+        self.set(
+            38,
+            history
+                .get("")
+                .map_or("勾选应用后可批量更新。", |r| &r.message),
+        );
+        let list = unsafe { GetDlgItem(self.h, 10) };
+        for (i, id) in self.ids.iter().enumerate() {
+            let Some(report) = history.get(id) else {
+                continue;
+            };
+            let mut text = wide(&report.status);
+            let item = LVITEMW {
+                iSubItem: 2,
+                pszText: text.as_mut_ptr(),
+                ..Default::default()
+            };
+            unsafe {
+                SendMessageW(list, LVM_SETITEMTEXTW, i, &item as *const _ as _);
+            }
+        }
+    }
+    fn batch(&self, button: usize) -> Result<()> {
+        if !self.loaded {
+            return Err("请先刷新应用列表。");
+        }
+        let list = unsafe { GetDlgItem(self.h, 10) };
+        let checked = if button == 36 {
+            let mut ids = std::collections::BTreeSet::new();
+            for (i, id) in self.ids.iter().enumerate() {
+                let state =
+                    unsafe { SendMessageW(list, LVM_GETITEMSTATE, i, LVIS_STATEIMAGEMASK as _) };
+                if state >> 12 == 2 && self.apps.contains_key(id) {
+                    ids.insert(id.clone());
+                }
+            }
+            if ids.is_empty() {
+                return Err("请先勾选要更新的已安装应用。");
+            }
+            Some(ids)
+        } else {
+            None
+        };
+        if button != 35
+            && !self.selected.is_empty()
+            && self
+                .cfg
+                .sources
+                .get(&self.selected)
+                .cloned()
+                .unwrap_or_default()
+                != self.draft()?
+        {
+            return Err("请先保存当前更新设置。");
+        }
+        self.tx
+            .try_send(Work::Batch {
+                install: button != 35,
+                checked,
+            })
+            .map_err(|_| "任务队列繁忙。")?;
+        self.set(38, "已提交批量任务…");
+        Ok(())
     }
     fn refresh(&mut self) -> Result<()> {
         self.loaded = false;
@@ -261,6 +328,7 @@ impl View {
             SendMessageW(list, LVM_SETITEMSTATE, index, &state as *const _ as _);
             SendMessageW(list, LVM_ENSUREVISIBLE, index, 0);
         }
+        self.results();
         self.select(self.ids.get(index).cloned().unwrap_or_default())
     }
     fn custom(&self) -> bool {
@@ -334,6 +402,7 @@ impl View {
                 return Ok(());
             }
             11 => return self.refresh(),
+            35..=37 => return self.batch(w),
             24 => {
                 self.source_mode();
                 return Ok(());
@@ -360,10 +429,7 @@ impl View {
             }
             self.cfg.save(&self.home, &id, draft)?;
             self.tx
-                .try_send(Work {
-                    id: String::new(),
-                    job: Job::Schedule,
-                })
+                .try_send(Work::Reschedule)
                 .map_err(|_| "已保存，任务队列繁忙。")?;
             self.selected = id;
             self.refresh()?;
@@ -397,7 +463,7 @@ impl View {
             _ => return Err("无效操作。"),
         };
         self.tx
-            .try_send(Work { id, job })
+            .try_send(Work::One(id, job))
             .map_err(|_| "任务队列繁忙。")?;
         self.set(18, "正在处理…");
         Ok(())
@@ -468,6 +534,7 @@ pub fn run(
                         SetForegroundWindow(h);
                     }
                     RESULT if m.hwnd == h && view.confirm.is_none() && IsWindowVisible(h) != 0 => {
+                        view.results();
                         view.result()
                     }
                     CLICK if m.hwnd == h && IsWindowVisible(h) != 0 => {

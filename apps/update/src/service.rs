@@ -1,7 +1,7 @@
 use crate::{
     Result,
     settings::{Settings, Source},
-    source::Candidate,
+    source::Batch,
 };
 use semver::Version;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ pub struct Session {
     token: u64,
     request: unsafe extern "C" fn(u64, u32, *const u8, usize, *mut u8, usize) -> isize,
 }
+const DENIED: &str = "目标或候选版本未获平台授权。";
 impl Session {
     fn request(&self, op: u32, input: &str) -> Result<Vec<u8>> {
         let mut v = vec![0; 65536];
@@ -39,7 +40,7 @@ impl Session {
                 v.truncate(n as usize);
                 Ok(v)
             }
-            -2 => Err("目标或候选版本未获平台授权。"),
+            -2 => Err(DENIED),
             -4 => Err("没有可用的回滚包。"),
             -3 => Err("目标正忙或已有排队任务。"),
             _ => Err("请求失败，请检查会话和授权。"),
@@ -104,20 +105,36 @@ impl Source {
         }
     }
 }
+#[derive(Clone, Copy)]
 pub enum Job {
     Check,
     Install,
+    Update,
     Rollback,
     Remove,
     Schedule,
 }
-pub struct Work {
-    pub id: String,
-    pub job: Job,
+pub enum Work {
+    One(String, Job),
+    Batch {
+        install: bool,
+        checked: Option<BTreeSet<String>>,
+    },
+    Reschedule,
 }
 pub struct Report {
     pub id: String,
+    pub status: String,
     pub message: String,
+}
+impl Report {
+    fn new(id: &str, status: &str, message: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            status: status.into(),
+            message: message.into(),
+        }
+    }
 }
 pub static STOP: AtomicBool = AtomicBool::new(false);
 struct Service {
@@ -130,11 +147,16 @@ impl Service {
         &mut self,
         id: &str,
         job: Job,
+        batch: &mut Batch,
         cfg: Option<&Source>,
         app: Option<&App>,
-    ) -> Result<String> {
+    ) -> Result<Report> {
         if self.pending.contains(id) {
-            return Err("已排队，正常退出后切换，重启后核对结果。");
+            return Ok(Report::new(
+                id,
+                "已排队",
+                "已排队，正常退出后切换，重启后核对结果。",
+            ));
         }
         if STOP.load(Ordering::Acquire) {
             return Err("已停止。");
@@ -159,29 +181,48 @@ impl Service {
                 if resolved.source.is_empty() {
                     return Err("此应用未声明更新来源。");
                 }
-                let candidate = Candidate::fetch(id, &resolved)?;
+                let candidate = batch.fetch(id, &resolved)?;
                 let latest = &candidate.release.version;
                 let version =
                     |v: &str| Version::parse(v).map_err(|_| "版本应使用主版本.次版本.修订号。");
                 let new = version(latest)?;
                 if !current.is_empty() && new.cmp_precedence(&version(current)?).is_le() {
-                    return Ok(format!("当前 {current}，未发现更新。"));
+                    return Ok(Report::new(
+                        id,
+                        "已是最新",
+                        format!("当前 {current}，未发现更新。"),
+                    ));
+                }
+                if matches!(job, Job::Update) && (app.is_none() || !new.pre.is_empty()) {
+                    return Ok(Report::new(
+                        id,
+                        "跳过",
+                        "批量更新仅处理已安装应用的稳定版本。",
+                    ));
                 }
                 if matches!(job, Job::Check)
                     || matches!(job, Job::Schedule)
                         && (!resolved.automatic || app.is_none() || !new.pre.is_empty())
                 {
-                    return Ok(format!("发现版本 {latest}，发布签名有效。"));
+                    return Ok(Report::new(
+                        id,
+                        &format!("→ {latest}"),
+                        format!("发现版本 {latest}，发布签名有效。"),
+                    ));
                 }
                 let last = self.data.join(format!("{id}.attempt"));
                 if matches!(job, Job::Schedule)
                     && std::fs::read_to_string(&last).is_ok_and(|s| s == *latest)
                 {
-                    return Ok(format!("版本 {latest} 已尝试过，未重复更新。请手动检查。"));
+                    return Ok(Report::new(
+                        id,
+                        "已尝试",
+                        format!("版本 {latest} 已尝试过，未重复更新。请手动检查。"),
+                    ));
                 }
                 candidate.stage(&self.data, &STOP)?;
-                if matches!(job, Job::Schedule)
-                    && Settings::load(self.data.parent().unwrap())?.sources.get(id) != cfg
+                if STOP.load(Ordering::Acquire)
+                    || Settings::load(self.data.parent().unwrap())?.sources.get(id) != cfg
                 {
                     return Err("检查期间来源配置已变化，未提交。");
                 }
@@ -197,7 +238,11 @@ impl Service {
             let _ = std::fs::write(path, v);
         }
         self.pending.insert(id.to_string());
-        Ok("已排队。正常退出后处理，重启后核对版本和状态。".into())
+        Ok(Report::new(
+            id,
+            "已排队",
+            "已排队。正常退出后处理，重启后核对版本和状态。",
+        ))
     }
 }
 pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: impl Fn(Report)) {
@@ -222,10 +267,7 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
         let settings = match Settings::load(&home) {
             Ok(s) => s,
             Err(e) => {
-                report(Report {
-                    id: String::new(),
-                    message: e.into(),
-                });
+                report(Report::new("", "失败", e));
                 continue;
             }
         };
@@ -235,52 +277,66 @@ pub fn run(session: Session, data: PathBuf, rx: mpsc::Receiver<Work>, report: im
                 .map(|a| (a.id.clone(), a))
                 .collect::<BTreeMap<_, _>>(),
             Err(e) => {
-                report(Report {
-                    id: String::new(),
-                    message: e.into(),
-                });
+                report(Report::new("", "失败", e));
                 continue;
             }
         };
+        let mut batch = Batch::default();
         let mut perform = |id: &str, job| {
+            report(Report::new(id, "处理中", "正在处理…"));
             let result = service
-                .execute(id, job, settings.sources.get(id), apps.get(id))
-                .unwrap_or_else(String::from);
-            report(Report {
-                id: id.into(),
-                message: result,
-            });
+                .execute(id, job, &mut batch, settings.sources.get(id), apps.get(id))
+                .unwrap_or_else(|err| {
+                    Report::new(id, if err == DENIED { "需授权" } else { "失败" }, err)
+                });
+            let failed = matches!(result.status.as_str(), "失败" | "需授权");
+            report(result);
+            usize::from(failed)
         };
-        if let Some(Work { id, job }) = request {
-            if id.is_empty() {
-                if matches!(job, Job::Check) {
-                    let mut ids: BTreeSet<_> = settings.sources.keys().collect();
-                    ids.extend(
-                        apps.values()
-                            .filter(|a| a.declared().is_some())
-                            .map(|a| &a.id),
-                    );
-                    if ids.is_empty() {
-                        report(Report {
-                            id,
-                            message: "尚未配置更新来源。".into(),
-                        });
-                    }
-                    for name in ids {
-                        perform(name, Job::Check);
-                    }
-                } else {
-                    due.clear();
-                    for (name, cfg) in &settings.sources {
-                        due.insert(
-                            name.clone(),
-                            Instant::now() + Duration::from_secs(cfg.interval_hours as u64 * 3600),
-                        );
-                    }
-                }
-            } else {
+        match request {
+            Some(Work::One(id, job)) => {
                 perform(&id, job);
             }
+            Some(Work::Batch { install, checked }) => {
+                let mut total = 0;
+                let mut issues = 0;
+                report(Report::new("", "", "正在逐项处理…"));
+                for (id, app) in &apps {
+                    if checked.as_ref().is_some_and(|ids| !ids.contains(id)) {
+                        continue;
+                    }
+                    if STOP.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if app.status == "missing" {
+                        continue;
+                    }
+                    total += 1;
+                    issues += perform(id, if install { Job::Update } else { Job::Check });
+                }
+                if total == 0 {
+                    report(Report::new("", "跳过", "没有可处理的已安装应用。"))
+                } else {
+                    report(Report::new(
+                        "",
+                        "",
+                        format!(
+                            "{}完成：{total} 项，需处理 {issues} 项。",
+                            if install { "更新" } else { "检查" }
+                        ),
+                    ))
+                }
+            }
+            Some(Work::Reschedule) => {
+                due.clear();
+                for (id, cfg) in &settings.sources {
+                    due.insert(
+                        id.clone(),
+                        Instant::now() + Duration::from_secs(cfg.interval_hours as u64 * 3600),
+                    );
+                }
+            }
+            None => {}
         }
         for (id, cfg) in &settings.sources {
             if cfg.interval_hours == 0 || STOP.load(Ordering::Acquire) {

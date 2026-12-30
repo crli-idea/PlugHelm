@@ -6,7 +6,16 @@ fn main() -> Result<(), dialog_layout::Error> {
     let apps = column(
         5,
         [
-            field(Report, 10).height(132).grow(),
+            field(Report, 10).height(119).grow(),
+            label(38, ""),
+            row(
+                3,
+                [
+                    button(35, "检查全部").grow(),
+                    button(36, "更新选中").grow(),
+                    button(37, "全部更新").grow(),
+                ],
+            ),
             row(
                 4,
                 [button(28, "添加来源…").grow(), button(11, "刷新").grow()],
@@ -99,8 +108,8 @@ fn main() -> Result<(), dialog_layout::Error> {
             ),
         ],
     );
-    Dialog::new(101, "安装与更新 · PlugHelm", 352)
+    Dialog::new(101, "安装与更新 · PlugHelm", 426)
         .font("Microsoft YaHei UI", 9)
         .minimize()
-        .emit_resizable(split(115, 6, apps, details).padding(6))
+        .emit_resizable(split(189, 6, apps, details).padding(6))
 }
