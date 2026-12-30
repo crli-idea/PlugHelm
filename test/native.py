@@ -140,7 +140,5 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
 
 
 if __name__=="__main__":
-    base=Path(__file__).resolve().parents[1]/"target/test"
-    base.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=base) as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         run(Path(sys.argv[1]).resolve(),Path(tmp))

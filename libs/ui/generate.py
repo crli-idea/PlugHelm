@@ -13,9 +13,7 @@ def main():
     cli.add_argument("--shared-adapter", type=Path, help="emit the common resize code once")
     args = cli.parse_args()
     crate = Path(__file__).resolve().parent
-    target = Path(os.environ.get("CARGO_TARGET_DIR", crate / "target")).resolve()
-    target.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target) as work:
+    with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
         lib = tmp / "libdialog_layout.rlib"
         rustc = [os.environ.get("RUSTC", "rustc"), "--edition=2024"]

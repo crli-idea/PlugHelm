@@ -118,9 +118,7 @@ def build(folder, core_only):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O; assertions are required")
-    work = ROOT / "target/test"
-    work.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         manager = build(root / "core-only", True)
         build(root / "without-apps", False)

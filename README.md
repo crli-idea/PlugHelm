@@ -12,16 +12,16 @@ Windows 桌面联调：在明确授权的[隔离组合](apps/README.md)中运行
 
 ## 添加第三方插件
 
-普通插件直接使用 GitHub Release 的 ZIP：根目录放 plugin.yml 和入口 DLL。无需制作索引或密钥。打开「安装与更新 → 添加插件」，粘贴仓库链接或本地目录，点击「读取仓库」，选中插件并添加。安装和启用仍受当前组合的授权控制。见[开发规范](docs/development.md#发布普通插件)。
+普通插件直接使用 GitHub Release 的 ZIP：根目录放 plugin.yml 和入口 DLL。无需制作索引或密钥。打开「安装与更新 → 添加插件」，粘贴仓库链接或本地目录，点击「读取仓库」，选择一个 ZIP，点击「下载安装」。下载后核对 SHA-256，正常退出时安装并复核落盘文件。重启后新插件默认禁用，无需预填 ID、路径或哈希。见[开发规范](docs/development.md#发布普通插件)。
 
 ## Windows 发行包
 
 - 基础包：下载 PlugHelm-vX.Y.Z-windows-x64.zip，解压到新目录，双击 Start.cmd，核对授权后选择 Y。包含三个官方应用及独立组装工具。通过托盘 P 打开管理界面。
 - 自选组合：将可信的 [PlugHelm-Desktop.yml](release/collections/PlugHelm-Desktop.yml) 或 [PlugHelm-Base.yml](release/collections/PlugHelm-Base.yml) 拖到基础包内的 compose.exe 上。程序在 YAML 旁创建同名新目录。打开新目录里的 Start.cmd，并核对首次启动授权。也可以自己编写组合，见[组装说明](apps/update/README.md)。清单中的来源、公钥和权限均属于信任决策，不使用来历不明的组合。
 - 单独下载：PlugHelm-Core-windows-x64.zip 仅含 Manager 和 Runtime。以应用 ID 命名的 ZIP 每个只含一个 App 和签名。index.json 供更新器读取，不需要手动下载。
-- 更新：按[开发规范](docs/development.md#插件开发与更新)，插件开发和更新不得要求手工预授权。当前 v1 仍可能因目标或版本不在授权范围内拒绝切换，见[安装与更新](apps/update/README.md)。该限制尚未消除。
+- 更新：按[开发规范](docs/development.md#插件开发与更新)，插件开发和更新不得要求手工预授权。当前 v1 对已启用插件仍有静态目标和版本限制，见[安装与更新](apps/update/README.md)。该限制尚未消除。
 
-以下仅适用于官方签名发行，不是第三方插件要求。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在对应仓库根目录以独立的 tools/sign.py 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
+以下仅适用于官方签名发行，不是第三方插件要求。发布者以 build-vX.Y.Z 标签触发 Windows 候选构建；核对 ZIP 后，在本仓库根目录运行 `python -B release/sign.py <候选ZIP>` 对候选离线签名，将输出作为同一提交的 vX.Y.Z 附注标签正文。工作流验证候选和每个签名才发布。首次建钥使用 --init；密钥受 Windows 当前用户 DPAPI 保护，需保留用户配置文件和签名密钥备份，私钥不得进入代码库或发行包。
 
 ## 构建和体验
 
@@ -36,13 +36,19 @@ Linux 可将 `python` 换成 `python3`。Core 使用独立 Cargo 清单和锁文
 
 ## 仓库布局
 
-| 位置 | 职责 |
+| 目录 | 用途 |
 | --- | --- |
-| `core/manager`、`core/runtime`、`core/protocol` | 通用管理、共享原生执行、公开契约 |
-| `sdk/include`、`sdk/rust`、`libs/` | 可选 C 头文件、Rust 开发工具和通用库，包括[原生对话框布局](libs/ui/README.md) |
-| [apps/](apps/README.md) | 平台托盘、管理窗口，安装与更新，以及规划中的纯组合 App |
-| `test/` | Core 通用样例和契约验收；各 App 自带测试 |
-| [plugins/](plugins/README.md) | 可选的独立仓库检出位置，不是运行时目录 |
+| [core/](core/) | 独立平台核心：`manager/` 管理会话和安装事务，`runtime/` 加载应用，`protocol/` 定义通信与发现规则。 |
+| [apps/](apps/README.md) | 三个独立官方应用：`launcher/` 托盘入口、`control/` 管理窗口、`update/` 安装与更新。各自带测试。 |
+| [plugins/](plugins/README.md) | 外部仓库的可选开发入口。源码归各自仓库，与安装目录分开。 |
+| [libs/](libs/ui/README.md) | 可选公共库。目前仅有 `ui/`，布局逻辑在 `src/`，Windows 窗口和缩放模板在 `native/`。 |
+| [resources/](resources/) | 官方应用编译时共用的 P 图标。 |
+| [test/](test/) | Core 独立构建、通信、权限、安装恢复和架构边界的通用测试。 |
+| [docs/](docs/) | 架构、协议、开发和验收规范。`history/` 仅供追溯。 |
+| [release/](release/) | 发行组合、打包、签名、升级维护工具和发布说明。 |
+| [.github/](.github/workflows/) | GitHub Actions 发布工作流。 |
+
+根目录的 `README.md` 是使用和开发入口，`AGENTS.md` 是协作规范，`.gitignore` 和 `.gitattributes` 管理版本控制。构建缓存和临时测试目录不属于源码。
 
 官方 App 与 Core 同库维护，便于一起评审契约和使用场景。各自独立构建、版本管理和更新。只取 `core/` 也应能构建并运行空平台；只有发行组合可以选择预装哪些 App。
 

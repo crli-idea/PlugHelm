@@ -171,11 +171,11 @@ impl<'a> Dialog<'a> {
         rust.push_str("];\n");
         if self.dpi_settings {
             rust.push_str(include_str!("dpi.rs"));
-            rust.push_str(include_str!("../dpi_settings.rs"));
+            rust.push_str(include_str!("../native/dpi_settings.rs"));
         } else {
-            rust.push_str(include_str!("../dpi_inherit.rs"));
+            rust.push_str(include_str!("../native/dpi_inherit.rs"));
         }
-        rust.push_str(include_str!("../resize.rs"));
+        rust.push_str(include_str!("../native/resize.rs"));
         Ok((rc, rust))
     }
 

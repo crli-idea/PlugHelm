@@ -71,7 +71,7 @@ dialog-layout = { path = "vendor/ui", features = ["win32-rc"] }
 
 ## 可选：拖动和缩放（Windows x64）
 
-把上例最后的 `print!` 和 `Ok(())` 换成 `Dialog::new(101, "编辑器选项", 230).emit_resizable(body)`。用 `generate.py` 同步生成 `layout.rc` 和 `layout_resize.rs`。不用 Python 时可直接调用 `resizable(body)` 获取两段字符串。生成的 Rust 文件包含坐标变化表和[通用窗口适配代码](resize.rs)，由应用编译，不能手改。静态资源方式不需要这段代码。
+把上例最后的 `print!` 和 `Ok(())` 换成 `Dialog::new(101, "编辑器选项", 230).emit_resizable(body)`。用 `generate.py` 同步生成 `layout.rc` 和 `layout_resize.rs`。不用 Python 时可直接调用 `resizable(body)` 获取两段字符串。生成的 Rust 文件包含坐标变化表和[通用窗口适配代码](native/resize.rs)，由应用编译，不能手改。静态资源方式不需要这段代码。
 
 运行期使用 `windows-sys` 0.61 的 `Win32_Foundation`、`Win32_Graphics_Gdi`、`Win32_UI_HiDpi`、`Win32_UI_Input_KeyboardAndMouse` 和 `Win32_UI_WindowsAndMessaging` 特性。适配器依赖窗口线程开启 Per Monitor V2，按以下顺序接入：
 
