@@ -1,7 +1,7 @@
 """Real Manager + signed local releases. Never changes an installed instance."""
 from pathlib import Path
 import ctypes as c
-import hashlib, json, os, shutil, subprocess as sp, sys, tempfile, time, yaml
+import zipfile, hashlib, json, os, shutil, subprocess as sp, sys, tempfile, time, yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE.parents[1]/'test'))
@@ -38,8 +38,15 @@ def exercise(build,root):
     make(leaf/'app','1.0.0')
     make(feed,'2.0.0')
     signed=json.dumps(dict(id=ITEM,version='2.0.0',platform='windows',files={p.name:digest(p) for p in feed.iterdir()})).encode()
-    (feed/'release.json').write_bytes(signed)
-    (feed/'release.sig').write_bytes(key.sign(signed))
+    def publish(sig=None, extra=False):
+        sig = key.sign(signed) if sig is None else sig
+        (feed/'index.json').write_text(json.dumps({ITEM:dict(manifest=signed.decode(),signature=sig.hex())}))
+        with zipfile.ZipFile(feed/(ITEM+'.zip'),'w',zipfile.ZIP_DEFLATED) as z:
+            for name in ('plugin.yml','a.dll'):z.write(feed/name,'app/'+name)
+            z.writestr('release.json',signed)
+            z.writestr('release.sig',sig)
+            if extra:z.writestr('../config.yml','bad')
+    publish()
     (leaf/'config.yml').write_text('label: keep')
     def grant(d,name):return dict(manifest=digest(d/'plugin.yml'),module=digest(d/name))
     policy={APP:dict(**grant(home/'app','plughelm_update.dll'),access=['revise','list','call'],targets={ITEM:'leaf'}),
@@ -132,15 +139,19 @@ def exercise(build,root):
         stop()
         assert start()['version']=='1.0.0'
         h,control,click,field=show()
-        (feed/'release.sig').write_bytes(bytes(64))
+        publish(bytes(64))
         click(20)
         expect('签名无效')
-        (feed/'release.sig').write_bytes(key.sign(signed))
+        publish(extra=True)
+        click(21)
+        expect('文件表不匹配')
         original=(feed/'a.dll').read_bytes()
         (feed/'a.dll').write_bytes(b'bad')
+        publish()
         click(21)
         expect('摘要不匹配')
         (feed/'a.dll').write_bytes(original)
+        publish()
         click(21)
         expect('已排队')
         stop()

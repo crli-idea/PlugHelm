@@ -16,13 +16,17 @@ sources:
 ~~~
 
 - source 也可为本地绝对目录。每个源对应一项应用和平台。周期 0 关闭定时任务，1–720 小时开启。启动后首次自动检查，保存后按新间隔计算。没有源不联网。自动更新只处理已安装应用的较新稳定版本；不重试已排队过的同一版本，手动操作仍可重试。检查权限和安装权限分开。
-- GitHub 使用 HTTPS 最新正式发布附件。同一仓库各应用的每个附件都以应用 ID 和英文句点开头，如 sample.tool.release.json、sample.tool.release.sig、sample.tool.plugin.yml 和 sample.tool.tool.dll。本地目录不带 ID 前缀。release.sig 是对 release.json 原始字节的 Ed25519 签名（原始 64 字节），公钥为 32 字节小写十六进制。索引示例：
+- GitHub 使用 HTTPS 最新正式发布附件。同仓库共用一份 index.json，键是应用 ID，值包含 manifest（原始 JSON 字符串）和 signature（十六进制签名）。检查只读索引，安装才下载 {id}.zip。本地源目录采用相同结构。ZIP 内的 app/ 包含 plugin.yml、入口 DLL 及必要辅助文件；根目录的 release.json 和 release.sig 必须与索引吻合。release.sig 是对 release.json 原始字节的 Ed25519 签名（原始 64 字节），公钥为 32 字节小写十六进制。索引示例：
 
 ~~~json
 {"id":"sample.tool","version":"1.2.0","platform":"windows","files":{"plugin.yml":"<sha256>","tool.dll":"<sha256>"}}
 ~~~
 
 - 最多 64 个文件、合计 128 MiB，文件名限 ASCII 字母数字、点、下划线和横线。SHA-256 用小写十六进制。清单 ID、语义版本、ABI、平台、入口逐项复核。私钥不进入客户端。下载校验使用 reqwest、系统 TLS、ring 和 sha2，均只由本 App 引入。离线验证样例见 [test/check.py](test/check.py)。
+
+## 组装新目录
+
+基础包的 compose.exe 和更新器复用 ZIP 下载及验证代码，签名根来自选定的可信组合。组装固定来源、标签和应用版本，日常更新检查最新发行版。每一项包含 id、version、source 和相对 plugins 的 path，斜线表示嵌套分组。完全相同的项只下载一次，冲突或目标目录已存在时拒绝。仅显式 grant 进入 config.example.yml；未声明的应用禁用。新组合第一次启动会提示确认。不会编辑运行中的平台。可用 test/compose.py <基础包ZIP> <已发布的组合YAML> 验证，测试需要网络。
 
 ## 平台授权
 

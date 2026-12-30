@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::{Cursor, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -61,18 +61,23 @@ fn capped(stream: impl Read, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 impl Storage {
-    fn open(source: &str, id: &str) -> Result<Self> {
+    fn open(source: &str, tag: Option<&str>) -> Result<Self> {
         if let Some(repo) = source.strip_prefix("github:") {
             let http = Client::builder()
                 .user_agent("PlugHelm-Update/1")
                 .https_only(true)
                 .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_millis(3200))
+                .timeout(Duration::from_secs(5))
                 .build()
                 .map_err(|_| "无法初始化 HTTPS。")?;
+            let channel = match tag {
+                None => "latest/download".into(),
+                Some(t) if simple(t) => format!("download/{t}"),
+                _ => return Err("无效的发布标签。"),
+            };
             Ok(Self::Github(
                 http,
-                format!("https://github.com/{repo}/releases/latest/download/{id}."),
+                format!("https://github.com/{repo}/releases/{channel}/"),
             ))
         } else {
             Ok(Self::Local(PathBuf::from(source)))
@@ -106,26 +111,48 @@ impl Storage {
         }
     }
 }
+#[derive(Deserialize)]
+struct Signed {
+    manifest: String,
+    signature: String,
+}
+
 pub struct Candidate {
+    index: String,
+    signature: [u8; 64],
     pub release: Release,
     storage: Storage,
 }
 impl Candidate {
     pub fn fetch(id: &str, cfg: &Source) -> Result<Self> {
+        Self::fetch_at(id, cfg, None)
+    }
+    pub fn fetch_at(id: &str, cfg: &Source, tag: Option<&str>) -> Result<Self> {
         cfg.validate(id)?;
         if cfg.source.is_empty() {
             return Err("没有可用的更新来源。");
         }
-        let storage = Storage::open(&cfg.source, id)?;
-        let bytes = storage.read("release.json", 65536)?;
-        if cfg.public_key.is_empty() {
-            return Err("已找到发布索引，但本机应用未附带发行公钥，无法验证。");
+        let storage = Storage::open(&cfg.source, tag)?;
+        let public = key(&cfg.public_key)?;
+        let mut catalog: BTreeMap<String, Signed> =
+            serde_json::from_slice(&storage.read("index.json", 1024 * 1024)?)
+                .map_err(|_| "发布索引格式错误。")?;
+        let Signed {
+            manifest: index,
+            signature,
+        } = catalog.remove(id).ok_or("发布索引中没有此应用。")?;
+        if index.len() > 65536 || signature.len() != 128 || !signature.is_ascii() {
+            return Err("发布签名或清单长度无效。");
         }
-        let sig = storage.read("release.sig", 64)?;
-        UnparsedPublicKey::new(&ED25519, key(&cfg.public_key)?)
-            .verify(&bytes, &sig)
+        let mut sig = [0; 64];
+        for (i, b) in sig.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&signature[i * 2..i * 2 + 2], 16)
+                .map_err(|_| "发布签名无效。")?;
+        }
+        UnparsedPublicKey::new(&ED25519, public)
+            .verify(index.as_bytes(), &sig)
             .map_err(|_| "发布签名无效。")?;
-        let release: Release = serde_json::from_slice(&bytes).map_err(|_| "发布清单格式错误。")?;
+        let release: Release = serde_json::from_str(&index).map_err(|_| "发布清单格式错误。")?;
         if release.id != id
             || release.platform != std::env::consts::OS
             || release.files.len() > 64
@@ -137,9 +164,33 @@ impl Candidate {
         {
             return Err("包身份、平台或文件表不匹配。");
         }
-        Ok(Self { release, storage })
+        Ok(Self {
+            release,
+            storage,
+            index,
+            signature: sig,
+        })
     }
     pub fn stage(&self, data: &Path, stopping: &std::sync::atomic::AtomicBool) -> Result<()> {
+        let blob = self
+            .storage
+            .read(&format!("{}.zip", self.release.id), 129 * 1024 * 1024)?;
+        let mut zip = zip::ZipArchive::new(Cursor::new(blob)).map_err(|_| "ZIP 格式错误。")?;
+        if zip.len() != self.release.files.len() + 2 {
+            return Err("ZIP 文件表不匹配。");
+        }
+        let mut read = |name: &str, limit| {
+            let file = zip.by_name(name).map_err(|_| "ZIP 缺少文件。")?;
+            if !file.is_file() || file.is_symlink() || file.size() > limit {
+                return Err("ZIP 文件类型或大小无效。");
+            }
+            capped(file, limit)
+        };
+        if read("release.json", 65536)? != self.index.as_bytes()
+            || read("release.sig", 64)? != self.signature
+        {
+            return Err("ZIP 与索引不一致，请重新检查更新。");
+        }
         let out = data.join("outbox");
         let package = out.join(&self.release.id);
         for dir in [data, &out, &package] {
@@ -163,8 +214,8 @@ impl Candidate {
             if stopping.load(std::sync::atomic::Ordering::Acquire) {
                 return Err("已停止。");
             }
-            let bytes = self.storage.read(
-                name,
+            let bytes = read(
+                &format!("app/{name}"),
                 if name == "plugin.yml" {
                     left.min(65536)
                 } else {

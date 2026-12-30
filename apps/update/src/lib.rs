@@ -1,8 +1,8 @@
 #[path = "../layout_resize.rs"]
 mod resize;
 mod service;
-mod settings;
-mod source;
+pub mod settings;
+pub mod source;
 mod window;
 type Result<T> = std::result::Result<T, &'static str>;
 use service::{Job, Report, STOP, Session, Work};

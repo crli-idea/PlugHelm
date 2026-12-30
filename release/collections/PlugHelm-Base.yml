@@ -1,0 +1,53 @@
+name: PlugHelm-Base
+sources:
+  base:
+    repository: crli-idea/PlugHelm
+    tag: v0.1.1
+    public_key: 9324d63aba285ff7778e899ff66521dcfdbd08aca5a659f18d6699823af4ce63
+apps:
+- id: plughelm.control
+  version: 0.3.0
+  source: base
+  path: PlugHelm/control
+  grant:
+    access:
+    - list
+    - probe
+    - call
+    bindings:
+      ui.dpi.v1: plughelm.tray
+    calls:
+    - plughelm.tray/settings
+    - plughelm.control/settings
+    - plughelm.update/settings
+    - plughelm.update/check
+- id: plughelm.tray
+  version: 0.3.0
+  source: base
+  path: PlugHelm/launcher
+  grant:
+    access:
+    - list
+    - call
+    - exit
+    bindings:
+      management.open.v1: plughelm.control
+    calls:
+    - plughelm.tray/settings
+    - plughelm.control/settings
+    - plughelm.update/settings
+    - plughelm.update/check
+- id: plughelm.update
+  version: 0.1.1
+  source: base
+  path: PlugHelm/update
+  grant:
+    access:
+    - list
+    - call
+    - revise
+    bindings:
+      ui.dpi.v1: plughelm.tray
+    targets:
+      plughelm.tray: PlugHelm/launcher
+      plughelm.control: PlugHelm/control
