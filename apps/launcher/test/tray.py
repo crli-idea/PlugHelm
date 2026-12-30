@@ -1,5 +1,5 @@
 """Exercise a staged Windows tray session. No installed programs or other trays are changed."""
-import hashlib, json, yaml
+import json, yaml
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -77,7 +77,7 @@ def field(h, i):
     return buf.value
 
 
-def package(root, manifest, build, folder, grant, policy):
+def package(root, manifest, build, folder):
     spec = yaml.safe_load(manifest.read_bytes())
     dest = root/"plugins"/"Tools"/folder/"app"
     dest.mkdir(parents=True)
@@ -85,24 +85,15 @@ def package(root, manifest, build, folder, grant, policy):
     shutil.copy2(manifest, dest)
     dll = dest/spec["entry"]
     shutil.copy2(build/dll.name, dll)
-    def digest(path):
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    policy[spec["id"]] = dict(manifest=digest(manifest), module=digest(dll), **grant)
     return dest.parent
 
 
 def test(root, build, view):
     for name in ("plughelm.exe", "plughelm-runtime.exe"):
         shutil.copy2(build/name, root)
-    policy = {}
-    grant = dict(access=["list","call","exit"],calls=["plughelm.tray/settings"])
-    home = package(root, Path(__file__).resolve().parents[1]/"plugin.yml", build, "a", grant, policy)
+    home = package(root, Path(__file__).resolve().parents[1]/"plugin.yml", build, "a")
     if view:
-        spec = yaml.safe_load(view.read_bytes())
-        policy["plughelm.tray"]["bindings"] = {"management.open.v1":spec["id"]}
-        package(root, view, build, "b", dict(access=["list","probe","call"], bindings={"ui.dpi.v1": "plughelm.tray"},
-                calls=["plughelm.tray/settings",spec["id"]+"/settings"]),policy)
-    (root/"config.yml").write_text(json.dumps(dict(enabled=policy)))
+        package(root, view, build, "b")
     proc = sp.Popen([root/"plughelm.exe","--run"])
     tray = None
     def runtime_pid():
@@ -118,7 +109,7 @@ def test(root, build, view):
         wait(lambda:rect(tray))
         assert not find(runtime,"#32770","PlugHelm")
         assert not find(runtime,"#32770","托盘鼠标设置")
-        # Inspect the actual Win32 menu. Without a bound provider the view is disabled.
+        # Inspect the actual Win32 menu. Without a unique provider the view is disabled.
         user.PostMessageW(tray, CALLBACK, -1, 0x1007b)
         menu=wait(lambda:find(runtime,"#32768"))
         user.SendMessageW.restype=c.c_ssize_t
@@ -296,7 +287,7 @@ def exercise_view(tray, runtime, home):
     button(1)
     wait(lambda: not user.IsWindowVisible(dlg))
     assert yaml.safe_load(cfg.read_bytes())["default_dpi"] == 0
-    print("PASS DPI default, bound consumer, independent override and X discards reset")
+    print("PASS DPI default, DPI consumer, independent override and X discards reset")
     print("PASS icon, restore defaults, close discards draft")
     print("PASS stale draft rejected, cancel, reload and lossless save")
     user.PostMessageW(view,16,0,0)

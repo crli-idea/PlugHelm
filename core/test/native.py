@@ -1,6 +1,5 @@
 """Portable native ABI check: two independent modules, with no app or SDK checkout."""
 from context import call, sandbox
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,13 +46,12 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
 """)
     lib = root / ("sample"+ext)
     sp.run([os.environ.get("CC","gcc" if win else "cc"),"-shared","-fPIC",appfile,"-o",lib],check=True)
-    policy = {}
     logs = []
     nested = root/"plugins"/"Team"/"Tools"
     nested.mkdir(parents=True)
     for group in [nested.parent, nested]:
         (group/"group.yml").write_text("name: "+group.name)
-    for suffix in ("a","b","disabled","changed"):
+    for suffix in ("a","b","incomplete","changed"):
         name = "test."+suffix
         home = nested/suffix
         folder = home/"app"
@@ -64,19 +62,15 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
         (home/"config.yml").write_text("private: "+suffix)
         shutil.copy2(lib,folder)
         path = folder/"plugin.yml"
-        path.write_text(json.dumps(dict(id=name,name=name,version="1",platform=sys.platform.replace("win32","windows"),
+        platform = "other" if suffix == "changed" else sys.platform.replace("win32","windows")
+        path.write_text(json.dumps(dict(id=name,name=name,version="1",platform=platform,
                                         abi=1,entry=lib.name,mode="resident",actions={"ping":"Ping"},metadata={"sample.origin":suffix})))
-        if suffix != "disabled":
-            policy[name]=dict(manifest=hashlib.sha256(path.read_bytes()).hexdigest(),
-                              module=hashlib.sha256(lib.read_bytes()).hexdigest())
-        if suffix == "changed":
-            path.write_text(path.read_text()+"\n")
-    (root/"config.yml").write_text(json.dumps(dict(enabled=policy)))
+        if suffix == "incomplete":
+            lib_path = folder / lib.name
+            lib_path.unlink()
     binary = root / ("plughelm" + exe)
-    assert sp.run([binary,"--run"],capture_output=True,timeout=8).returncode != 0
-    assert not any(f.exists() for f in logs)
-    print("PASS standalone without exit grant does not run any module")
-    calls=[(1,""),(2,""),(5,"test.a/ping"),(5,"test.a/no"),(5,"test.disabled/ping"),(5,"test.b/ping"),(2,""),(4,"")]
+    assert not (root/"config.yml").exists()
+    calls=[(1,""),(2,""),(5,"test.a/ping"),(5,"test.a/no"),(5,"test.incomplete/ping"),(5,"test.b/ping"),(2,""),(4,"")]
     frames=b"".join(struct.pack(">2sBBII",b"PH",1,op,i,len(text))+text.encode() for i,(op,text) in enumerate(calls,1))
     reply=sp.run([root/("plughelm"+exe)],input=frames,stdout=sp.PIPE,check=True,timeout=20).stdout
     data=[]
@@ -86,7 +80,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
         data.append(reply[12:12+n])
         reply=reply[12+n:]
     states={r["id"]:r["status"] for r in json.loads(data[0])}
-    assert states=={"test.a":"ready","test.b":"ready","test.changed":"untrusted","test.disabled":"disabled"},states
+    assert states=={"test.a":"ready","test.b":"ready","test.changed":"unsupported","test.incomplete":"missing"},states
     assert {a["id"]:a["metadata"] for a in json.loads(data[0]) if "metadata" in a}=={
         "test.a":{"sample.origin":"a"},"test.b":{"sample.origin":"b"}}
     assert data[1]==data[6] and data[1].isdigit()
@@ -126,7 +120,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     assert {a["id"]:a["status"] for a in statuses()}==states
     print("PASS concurrent session rejected, same-session duplicate and recovery, restart")
     print("PASS nested groups, move, duplicate rejection, private data, uninstall and package swap")
-    print("PASS independent modules, explicit trust, authorization, shared PID, shutdown")
+    print("PASS independent modules, no platform config, shared PID, shutdown")
 
 
 if __name__=="__main__":

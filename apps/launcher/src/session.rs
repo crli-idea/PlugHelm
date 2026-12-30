@@ -22,11 +22,11 @@ impl Session {
         };
         if n < 0 || n as usize > output.len() {
             return Err(match n {
-                -2 => "未授权或未绑定，请检查操作权限。",
+                -2 => "有多个应用提供该能力。",
                 -3 => "目标正忙，请稍后再试。",
                 -4 => "目标不可用或已停止。",
                 -5 => "应用执行失败。",
-                -6 => "无法读取应用目录或配置。",
+                -6 => "无法读取应用目录或校验文件。",
                 -7 => "返回的内容过大。",
                 _ => "请求失败。",
             });
@@ -47,7 +47,11 @@ impl Session {
         let n = self.call(1, "", &mut buf)?;
         let items = serde_json::from_slice::<Vec<serde_json::Value>>(&buf[..n])
             .map_err(|_| "应用目录格式错误。")?;
-        let available = items.iter().any(|app| app["provides"][VIEW].is_string());
+        let available = items
+            .iter()
+            .filter(|app| app["provides"][VIEW].is_string())
+            .count()
+            == 1;
         let rows = items
             .into_iter()
             .filter_map(|app| {

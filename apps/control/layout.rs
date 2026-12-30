@@ -82,15 +82,21 @@ fn main() -> Result<(), dialog_layout::Error> {
         ],
     )
     .padding(6);
-    print!(
-        "{}",
-        Dialog::new(102, "管理窗口设置", 236)
-            .font("Microsoft YaHei UI", 9)
-            .render(settings)?
-    );
+    let extra = Dialog::new(102, "管理窗口设置", 236)
+        .font("Microsoft YaHei UI", 9)
+        .render(settings)?;
     Dialog::new(101, "PlugHelm", 338)
         .minimize()
         .font("Microsoft YaHei UI", 9)
         .with_dpi_settings()
-        .emit_resizable(body)
+        .compile_window(
+            body,
+            WindowResources {
+                icon: include_bytes!("../resources/icon.ico"),
+                assembly: "PlugHelm.Control",
+                version: [0, 2, 0, 0],
+                per_monitor: true,
+                extra_dialogs: &extra,
+            },
+        )
 }

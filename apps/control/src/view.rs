@@ -250,7 +250,7 @@ impl Page {
                         return None;
                     }
                     let Some(settings) = app.settings() else {
-                        self.text(15, "此应用未提供设置入口或未授权");
+                        self.text(15, "此应用未提供设置入口");
                         return None;
                     };
                     settings

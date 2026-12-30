@@ -4,7 +4,11 @@
 name = "plughelm-tray"
 version = "0.3.0"
 edition = "2024"
+build = "layout.rs"
 publish = false
+
+[build-dependencies]
+dialog-layout = { path = "../../libs/ui", features = ["win32-rc"] }
 
 [lib]
 crate-type = ["cdylib"]

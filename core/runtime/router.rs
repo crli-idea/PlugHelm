@@ -16,7 +16,6 @@ use std::{
 
 // Instance-only request; the Manager pipe never carries provider data.
 const QUERY: u8 = 9;
-const SCOPE: u8 = 11;
 const STOP_INSTANCE: u8 = 12;
 const START_INSTANCE: u8 = 13;
 
@@ -41,12 +40,10 @@ struct Route {
     busy: Mutex<()>,
 }
 struct Registry {
-    apps: Vec<Package>,
-    routes: BTreeMap<String, Route>,
+    apps: BTreeMap<String, (Package, Option<Route>)>,
 }
 static LIVE: RwLock<Registry> = RwLock::new(Registry {
-    apps: Vec::new(),
-    routes: BTreeMap::new(),
+    apps: BTreeMap::new(),
 });
 static EXITING: AtomicBool = AtomicBool::new(false);
 static CLOSED: AtomicBool = AtomicBool::new(false);
@@ -66,33 +63,27 @@ impl Context {
             Err("context_failed")
         }
     }
-    pub fn publish(self, mut app: Package, entry: Entry) {
-        let mut registry = LIVE.write().unwrap();
-        app.status = "ready";
-        registry.routes.insert(
-            app.id.clone(),
-            Route {
-                token: self.token,
-                entry,
-                busy: Mutex::new(()),
-            },
-        );
-        registry.apps.retain(|p| p.id != app.id);
-        registry.apps.push(app);
+    pub fn publish(self, app: Package, entry: Entry) {
+        let route = Route {
+            token: self.token,
+            entry,
+            busy: Mutex::new(()),
+        };
+        LIVE.write()
+            .unwrap()
+            .apps
+            .insert(app.id.clone(), (app, Some(route)));
     }
 }
-pub fn failed(mut app: Package) {
-    app.inactive("failed");
-    // Keep failures visible but never give them a route.
-    let mut registry = LIVE.write().unwrap();
-    registry.apps.retain(|p| p.id != app.id);
-    registry.apps.push(app);
+pub fn failed(app: Package) {
+    LIVE.write()
+        .unwrap()
+        .apps
+        .insert(app.id.clone(), (app, None));
 }
 pub fn close() {
     CLOSED.store(true, Ordering::Release);
-    let mut r = LIVE.write().unwrap();
-    r.routes.clear();
-    r.apps.clear();
+    LIVE.write().unwrap().apps.clear();
 }
 pub fn wait() -> Reply {
     if !EXITING.load(Ordering::Acquire) {
@@ -108,32 +99,35 @@ pub fn wait() -> Reply {
 
 impl Registry {
     fn route(&self, id: &str) -> Option<(&Package, &Route)> {
-        Some((
+        let (app, route) = self.apps.get(id)?;
+        Some((app, route.as_ref()?))
+    }
+    fn list(&self) -> Reply {
+        let root = catalog::root().map_err(|_| "catalog_io")?;
+        catalog::listing(&root, |id| {
             self.apps
-                .iter()
-                .find(|p| p.status == "ready" && p.id == id)?,
-            self.routes.get(id)?,
-        ))
+                .get(id)
+                .map(|(app, route)| (app, if route.is_some() { "ready" } else { "failed" }))
+        })
     }
-    fn list(&self, caller: &Package) -> Reply {
-        let grant = &caller.grant;
-        let mut apps = catalog::listing(&catalog::root().map_err(|_| "catalog_io")?, &self.apps)?;
-        for app in &mut apps {
-            let call = grant.access.contains("call");
-            app.actions
-                .retain(|key, _| call && grant.calls.contains(&format!("{}/{key}", app.id)));
-            app.provides
-                .retain(|key, _| call && grant.bindings.get(key) == Some(&app.id));
+    fn provider(
+        &self,
+        matches: impl Fn(&Package) -> bool,
+    ) -> Result<(&Package, &Route), &'static str> {
+        let mut candidates = self
+            .apps
+            .values()
+            .filter_map(|(p, r)| Some((p, r.as_ref()?)))
+            .filter(|(p, _)| matches(p));
+        let provider = candidates.next().ok_or("unavailable")?;
+        if candidates.next().is_some() {
+            return Err("ambiguous");
         }
-        catalog::encode(&apps)
+        Ok(provider)
     }
-    fn query(&self, caller: &Package, data: &str) -> Reply {
-        let name = data.strip_prefix('@').ok_or("not_authorized")?;
-        let id = caller.grant.bindings.get(name).ok_or("not_authorized")?;
-        let (target, route) = self.route(id).ok_or("unavailable")?;
-        if !target.queries.contains(name) {
-            return Err("unavailable");
-        }
+    fn query(&self, data: &str) -> Reply {
+        let name = data.strip_prefix('@').ok_or("invalid_action")?;
+        let (_, route) = self.provider(|app| app.queries.contains(name))?;
         let _guard = route.busy.try_lock().map_err(|_| "busy")?;
         let mut bytes = vec![0; 65536];
         let mut written = usize::MAX;
@@ -152,119 +146,68 @@ impl Registry {
         String::from_utf8(bytes).map_err(|_| "app_failed")
     }
 
-    fn action(&self, caller: Option<&Package>, data: &str) -> Reply {
-        let (id, key) = if let Some(cap) = data.strip_prefix('@') {
-            let id = caller
-                .and_then(|p| p.grant.bindings.get(cap))
-                .ok_or("not_authorized")?;
-            let key = self
-                .route(id)
-                .and_then(|(p, _)| p.provides.get(cap))
-                .ok_or("unavailable")?;
-            (id.as_str(), key.as_str())
+    fn action(&self, data: &str) -> Reply {
+        let (route, key) = if let Some(cap) = data.strip_prefix('@') {
+            let (app, route) = self.provider(|app| app.provides.contains_key(cap))?;
+            (route, app.provides[cap].as_str())
         } else {
-            if caller.is_some_and(|p| !p.grant.calls.contains(data)) {
-                return Err("not_authorized");
+            let (id, key) = data.split_once('/').ok_or("invalid_action")?;
+            let (target, route) = self.route(id).ok_or("missing")?;
+            if !target.actions.contains_key(key) {
+                return Err("invalid_action");
             }
-            data.split_once('/').ok_or("invalid_action")?
+            (route, key)
         };
-        let (target, route) = self.route(id).ok_or("missing")?;
-        if !target.actions.contains_key(key) {
-            return Err("not_authorized");
-        }
         let _guard = route.busy.try_lock().map_err(|_| "busy")?;
         // A synchronous cycle must revisit a busy target; never wait on its lock.
         invoke(route.entry, 2, key)
     }
-    fn caller(&self, token: u64) -> Result<&Package, &'static str> {
-        let (id, _) = self
-            .routes
+    fn caller(&self, token: u64) -> Result<&str, &'static str> {
+        self.apps
             .iter()
-            .find(|(_, r)| r.token == token)
-            .ok_or("stopped")?;
-        self.route(id).map(|(p, _)| p).ok_or("stopped")
-    }
-    fn request(&self, token: u64, op: u8, data: &str) -> Reply {
-        let caller = self.caller(token)?;
-        let access = &caller.grant.access;
-        match op {
-            LIST if access.contains("list") => self.list(caller),
-            PROBE if access.contains("probe") => Ok(std::process::id().to_string()),
-            QUERY if access.contains("call") => self.query(caller, data),
-            ACTION if access.contains("call") => self.action(Some(caller), data),
-            EXIT if access.contains("exit")
-                && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run")) =>
-            {
-                EXITING.store(true, Ordering::Release);
-                Ok(String::new())
-            }
-            _ => Err("not_authorized"),
-        }
+            .find_map(|(id, (_, route))| (route.as_ref()?.token == token).then_some(id.as_str()))
+            .ok_or("stopped")
     }
 }
 
 pub fn list() -> Reply {
-    let live = LIVE.try_read().map_err(|_| "busy")?;
-    catalog::encode(&catalog::listing(
-        &catalog::root().map_err(|_| "catalog_io")?,
-        &live.apps,
-    )?)
+    LIVE.try_read().map_err(|_| "busy")?.list()
 }
 
-// The write lock excludes in-flight actions. Drop it before calling foreign code.
-pub fn ensure_idle(token: u64) -> Reply {
-    let live = LIVE.try_write().map_err(|_| "busy")?;
-    live.caller(token)?;
-    Ok(String::new())
-}
-
-pub fn detach(id: &str) -> Reply {
+// Never unload a DLL from its own callback or while an action is in flight.
+pub fn prepare(token: u64, id: &str, start: bool) -> Reply {
     let mut live = LIVE.try_write().map_err(|_| "busy")?;
-    if live
-        .apps
-        .iter()
-        .any(|p| p.id == id && p.grant.access.contains("exit"))
-        && !live
-            .apps
-            .iter()
-            .any(|p| p.id != id && p.status == "ready" && p.grant.access.contains("exit"))
-    {
-        return Err("not_authorized");
+    if live.caller(token)? == id {
+        return Err("invalid_action");
     }
-    live.routes.remove(id);
-    live.apps.retain(|p| p.id != id);
+    if !start {
+        live.route(id).ok_or("missing")?;
+        live.apps.remove(id);
+    }
     Ok(String::new())
 }
 
 fn dispatch(token: u64, op: u8, data: &str) -> Reply {
+    if matches!(op, STOP_INSTANCE | START_INSTANCE) {
+        return super::lifecycle(token, data, op == START_INSTANCE);
+    }
     let live = LIVE.try_read().map_err(|_| "busy")?;
-    if !matches!(op, SCOPE | STOP_INSTANCE | START_INSTANCE) {
-        return live.request(token, op, data);
+    live.caller(token)?;
+    match op {
+        LIST => live.list(),
+        PROBE => Ok(std::process::id().to_string()),
+        QUERY => live.query(data),
+        ACTION => live.action(data),
+        EXIT if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run")) => {
+            EXITING.store(true, Ordering::Release);
+            Ok(String::new())
+        }
+        _ => Err("unsupported"),
     }
-    let caller = live.caller(token)?;
-    if !caller.grant.access.contains("lifecycle")
-        || caller.id == data
-        || !catalog::key(data)
-        || !data.contains('.')
-    {
-        return Err("not_authorized");
-    }
-    let caller = caller.clone();
-    drop(live);
-    super::lifecycle(
-        token,
-        &caller,
-        data,
-        match op {
-            STOP_INSTANCE => Some(false),
-            START_INSTANCE => Some(true),
-            _ => None,
-        },
-    )
 }
 
 pub fn action(data: &str) -> Reply {
-    LIVE.try_read().map_err(|_| "busy")?.action(None, data)
+    LIVE.try_read().map_err(|_| "busy")?.action(data)
 }
 
 unsafe extern "C" fn request(
@@ -280,10 +223,8 @@ unsafe extern "C" fn request(
         || cap > 65536
         || op > 255
         || (len > 0
-            && (!matches!(
-                op as u8,
-                ACTION | QUERY | SCOPE | STOP_INSTANCE | START_INSTANCE
-            ) || input.is_null()))
+            && (!matches!(op as u8, ACTION | QUERY | STOP_INSTANCE | START_INSTANCE)
+                || input.is_null()))
         || (cap > 0 && output.is_null())
     {
         return -1;
@@ -299,11 +240,11 @@ unsafe extern "C" fn request(
     let result = match dispatch(token, op as u8, text) {
         Ok(result) if result.len() <= cap => result,
         Ok(_) | Err("catalog_too_large") => return -7,
-        Err("not_authorized") => return -2,
+        Err("ambiguous") => return -2,
         Err("busy") => return -3,
         Err("missing" | "unavailable" | "stopped") => return -4,
         Err("app_failed") => return -5,
-        Err("catalog_io" | "invalid_policy") => return -6,
+        Err("catalog_io") => return -6,
         Err(_) => return -1,
     };
     if !result.is_empty() {

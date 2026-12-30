@@ -53,5 +53,14 @@ fn main() -> Result<(), dialog_layout::Error> {
     Dialog::new(201, "托盘鼠标设置", 236)
         .font("Microsoft YaHei UI", 9)
         .with_dpi_settings()
-        .emit_resizable(body)
+        .compile_window(
+            body,
+            WindowResources {
+                icon: include_bytes!("../resources/icon.ico"),
+                assembly: "PlugHelm.Tray",
+                version: [0, 1, 0, 0],
+                per_monitor: false,
+                extra_dialogs: "",
+            },
+        )
 }

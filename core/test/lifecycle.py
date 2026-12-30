@@ -1,5 +1,4 @@
 """Two native samples, a bystander and a single shared Runtime. No official App needed."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,21 +69,15 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
 """)
     lib=root/("sample"+ext)
     sp.run([os.environ.get("CC","gcc" if win else "cc"),"-shared","-fPIC",source,"-o",lib],check=True)
-    policy={}
     for name in ("owner","target","other"):
         folder=root/"plugins"/name/"app"
         folder.mkdir(parents=True)
         shutil.copy2(lib,folder)
         identity="sample."+name
-        access=["lifecycle"] if name=="owner" else []
-        commands=["start","stop","sample.other","sample.owner"] if access else ["ping"]
+        commands=["start","stop","sample.missing","sample.owner"] if name=="owner" else ["ping"]
         body=json.dumps(dict(id=identity,name=identity,platform="windows" if win else "linux",version="1",
-                             abi=1,mode="resident",entry=lib.name,actions={k:k for k in commands},access=access)).encode()
+                             abi=1,mode="resident",entry=lib.name,actions={k:k for k in commands},context=True)).encode()
         (folder/"plugin.yml").write_bytes(body)
-        policy[identity]=dict(access=access,manifest=hashlib.sha256(body).hexdigest(),
-                              module=hashlib.sha256(lib.read_bytes()).hexdigest())
-    policy["sample.owner"]["targets"]={"sample.target":"target"}
-    (root/"config.yml").write_text(json.dumps(dict(enabled=policy)))
     with sp.Popen([root/("plughelm"+exe)],cwd=root,stdin=sp.PIPE,stdout=sp.PIPE) as p:
         seq=iter(range(1,100))
         def rpc(op,data="",ok=True):
@@ -99,14 +92,14 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
             assert int(reply.read_text())==expected,name
             reply.unlink()
         pid=rpc(2)
-        command("sample.other",-2)
-        command("sample.owner",-2)
+        command("sample.missing",-4)
+        command("sample.owner",-1)
         command("stop",0)
         rpc(5,"sample.target/ping",False)
         rpc(5,"sample.other/ping")
         target=root/"plugins/target/app"/lib.name
-        with target.open("ab") as out:out.write(b"changed")
-        command("start",-2)
+        target.unlink()
+        command("start",-4)
         shutil.copyfile(lib,target)
         command("start",0)
         rpc(5,"sample.target/ping")
@@ -114,7 +107,7 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
         assert all(a["status"]=="ready" for a in json.loads(rpc(1)))
         rpc(4)
         assert p.wait(10)==0
-    print("PASS target stop/restart, scope, self denial, changed binary refused, bystander and PID unchanged")
+    print("PASS target stop/restart, missing target, self-stop guard, missing entry refused, bystander and PID unchanged")
 
 
 if __name__=="__main__":

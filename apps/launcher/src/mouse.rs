@@ -1,5 +1,6 @@
-#[path = "../layout_resize.rs"]
-mod resize;
+mod resize {
+    include!(concat!(env!("OUT_DIR"), "/resize.rs"));
+}
 use crate::{
     config::{Config, DEFAULTS},
     session::Menu,

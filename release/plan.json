@@ -13,65 +13,9 @@
     },
     "apps/launcher": {
       "path": "PlugHelm/launcher"
-    },
-    "apps/update": {
-      "path": "PlugHelm/update"
     }
   },
   "build": [
-    "core",
-    "release/maintenance"
-  ],
-  "permissions": {
-    "plughelm.tray": {
-      "access": [
-        "list",
-        "call",
-        "exit"
-      ],
-      "bindings": {
-        "management.open.v1": "plughelm.control"
-      },
-      "calls": [
-        "plughelm.tray/settings",
-        "plughelm.control/settings",
-        "plughelm.update/settings",
-        "plughelm.update/check"
-      ]
-    },
-    "plughelm.control": {
-      "access": [
-        "list",
-        "probe",
-        "call"
-      ],
-      "bindings": {
-        "ui.dpi.v1": "plughelm.tray"
-      },
-      "calls": [
-        "plughelm.tray/settings",
-        "plughelm.control/settings",
-        "plughelm.update/settings",
-        "plughelm.update/check"
-      ]
-    },
-    "plughelm.update": {
-      "access": [
-        "list",
-        "call",
-        "lifecycle"
-      ],
-      "bindings": {
-        "ui.dpi.v1": "plughelm.tray"
-      },
-      "targets": {
-        "plughelm.tray": "PlugHelm/launcher",
-        "plughelm.control": "PlugHelm/control"
-      }
-    }
-  },
-  "maintenance": {
-    "helper": "update.exe",
-    "member": "apps/update"
-  }
+    "core"
+  ]
 }

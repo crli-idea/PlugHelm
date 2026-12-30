@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
@@ -19,35 +18,12 @@ struct Manifest {
     #[serde(default)]
     metadata: BTreeMap<String, String>,
     #[serde(default)]
-    access: BTreeSet<String>,
-    #[serde(default)]
-    uses: BTreeSet<String>,
+    context: bool,
     #[serde(default)]
     provides: BTreeMap<String, String>,
     #[serde(default)]
     queries: BTreeSet<String>,
     actions: BTreeMap<String, String>,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
-pub struct Grant {
-    #[serde(default)]
-    pub access: BTreeSet<String>,
-    #[serde(default)]
-    pub calls: BTreeSet<String>,
-    #[serde(default)]
-    pub bindings: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub targets: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub identities: BTreeSet<String>,
-    manifest: String,
-    module: String,
-}
-
-#[derive(Deserialize, Default)]
-struct Platform {
-    enabled: BTreeMap<String, Grant>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -61,8 +37,6 @@ pub struct Package {
     pub metadata: BTreeMap<String, String>,
     #[serde(skip)]
     pub queries: BTreeSet<String>,
-    #[serde(skip)]
-    pub grant: Grant,
     #[serde(skip)]
     pub context: bool,
     pub status: &'static str,
@@ -100,20 +74,16 @@ fn file(dir: &Path, name: &str) -> Option<PathBuf> {
     (real.parent()? == dir).then_some(real)
 }
 
-pub fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+fn small_file(dir: &Path, name: &str) -> Option<Vec<u8>> {
+    let path = file(dir, name)?;
+    if path.metadata().ok()?.len() > 65536 {
+        return None;
+    }
+    fs::read(path).ok()
 }
 
 impl Package {
-    pub fn ticket(&self) -> String {
-        format!(
-            "{}/{}",
-            self.id,
-            digest(&serde_json::to_vec(&self.grant).expect("grant is serializable"))
-        )
-    }
-
-    pub fn inactive(&mut self, status: &'static str) {
+    fn inactive(&mut self, status: &'static str) {
         self.status = status;
         self.entry = None;
         self.actions.clear();
@@ -122,35 +92,24 @@ impl Package {
         self.queries.clear();
     }
 
-    fn verified(&self) -> bool {
-        self.entry.as_ref().is_some_and(|path| {
-            fs::read(path).is_ok_and(|bytes| digest(&bytes) == self.grant.module)
-        })
-    }
-
-    // Discovery is shared across STARTs. Recheck only this package immediately before loading.
-    pub fn verify_for_load(&self, root: &Path) -> Result<(), &'static str> {
+    // Reopen only this package before loading; discovery may precede START.
+    pub fn verify_for_load(&self) -> Result<(), &'static str> {
         let dir = self
             .entry
             .as_deref()
             .and_then(Path::parent)
-            .ok_or("not_authorized")?;
+            .ok_or("missing")?;
         let mut current = Self::default();
-        current
-            .inspect(dir, &policy(root)?)
-            .ok_or("not_authorized")?;
-        if current.entry == self.entry && current.ticket() == self.ticket() && current.verified() {
+        current.inspect(dir).ok_or("missing")?;
+        if same_revision(self, &current) {
             Ok(())
         } else {
-            Err("not_authorized")
+            Err("missing")
         }
     }
 
-    fn inspect(&mut self, dir: &Path, policy: &Platform) -> Option<()> {
-        let bytes = fs::read(file(dir, "plugin.yml")?).ok()?;
-        if bytes.len() > 65536 {
-            return None;
-        }
+    fn inspect(&mut self, dir: &Path) -> Option<()> {
+        let bytes = small_file(dir, "plugin.yml")?;
         let m: Manifest = serde_yaml_ng::from_slice(&bytes).ok()?;
         if !m.id.contains('.')
             || !key(&m.id)
@@ -158,15 +117,8 @@ impl Package {
             || m.mode != "resident"
             || m.name.trim().is_empty()
             || m.version.is_empty()
-            || m.access.iter().any(|op| {
-                !matches!(
-                    op.as_str(),
-                    "list" | "probe" | "call" | "exit" | "lifecycle"
-                )
-            })
-            || m.uses
-                .iter()
-                .chain(m.provides.keys())
+            || m.provides
+                .keys()
                 .chain(&m.queries)
                 .any(|k| !key(k) || !k.contains('.'))
             || m.provides
@@ -200,26 +152,7 @@ impl Package {
         if entry.extension()? != env::consts::DLL_EXTENSION {
             return None;
         }
-        self.status = "disabled";
-        let grant = policy.enabled.get(&self.id)?;
-        self.status = "untrusted";
-        let hash = digest(&bytes);
-        let mut grant = grant.clone();
-        if grant.manifest != hash || !grant.identities.is_empty() {
-            if grant.identities.is_empty() {
-                return None;
-            }
-            let module = digest(&fs::read(&entry).ok()?);
-            if !grant.permits(&hash, &module) {
-                return None;
-            }
-            grant.manifest = hash;
-            grant.module = module;
-        }
-        self.context = !m.access.is_empty();
-        self.grant = grant;
-        self.grant.access.retain(|op| m.access.contains(op));
-        self.grant.bindings.retain(|cap, _| m.uses.contains(cap));
+        self.context = m.context;
         self.queries = m.queries;
         self.provides = m.provides;
         self.metadata = m.metadata;
@@ -227,15 +160,27 @@ impl Package {
         let meta = entry.metadata().ok()?;
         self.stamp = meta.modified().ok().map(|time| (meta.len(), time));
         self.entry = Some(entry);
-        self.status = "authorized";
+        self.status = "available";
         Some(())
     }
+}
+
+fn same_revision(left: &Package, right: &Package) -> bool {
+    left.id == right.id
+        && left.name == right.name
+        && left.version == right.version
+        && left.entry == right.entry
+        && left.stamp == right.stamp
+        && left.provides == right.provides
+        && left.queries == right.queries
+        && left.context == right.context
+        && left.metadata == right.metadata
+        && left.actions == right.actions
 }
 
 // Only a marked group is traversed. Never walk application data or resources.
 fn discover(
     parent: &Path,
-    policy: &Platform,
     groups: &mut Vec<(String, String)>,
     out: &mut Vec<Package>,
 ) -> std::io::Result<()> {
@@ -262,7 +207,7 @@ fn discover(
                 .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
                 .unwrap_or_else(|| key.clone());
             groups.push((key, label));
-            discover(&path, policy, groups, out)?;
+            discover(&path, groups, out)?;
             groups.pop();
             continue;
         }
@@ -278,19 +223,11 @@ fn discover(
             ..Default::default()
         };
         if !group && app.canonicalize().as_ref().ok() == Some(&app) {
-            package.inspect(&app, policy);
+            package.inspect(&app);
         }
         out.push(package);
     }
     Ok(())
-}
-
-fn policy(root: &Path) -> Result<Platform, &'static str> {
-    match fs::read(root.join("config.yml")) {
-        Ok(bytes) => serde_yaml_ng::from_slice(&bytes).map_err(|_| "invalid_policy"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Platform::default()),
-        Err(_) => Err("catalog_io"),
-    }
 }
 
 pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
@@ -302,9 +239,8 @@ pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
     if plugins.canonicalize().ok().as_ref() != Some(&plugins) {
         return Err("catalog_io");
     }
-    let policy = policy(&root)?;
     let mut result = vec![];
-    discover(&plugins, &policy, &mut vec![], &mut result).map_err(|_| "catalog_io")?;
+    discover(&plugins, &mut vec![], &mut result).map_err(|_| "catalog_io")?;
     result.sort_by(|a, b| a.id.cmp(&b.id));
     for same in result.chunk_by_mut(|a, b| a.id == b.id) {
         if same.len() > 1 {
@@ -316,72 +252,28 @@ pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
     Ok(result)
 }
 
-pub fn scan(root: &Path) -> Result<Vec<Package>, &'static str> {
-    let mut apps = discover_packages(root)?;
-    for app in &mut apps {
-        if app.entry.is_some() && !app.verified() {
-            app.inactive("untrusted");
-        }
-    }
-    Ok(apps)
-}
-
-// Disk conflicts take priority. Reuse only the verified live declaration, never
-// a new file's actions. Metadata is a display optimization, not a load check.
-pub fn listing(root: &Path, started: &[Package]) -> Result<Vec<Package>, &'static str> {
+// Only the Runtime owns live status. Discovery never changes the running module.
+pub fn listing<'a>(
+    root: &Path,
+    lookup: impl Fn(&str) -> Option<(&'a Package, &'static str)>,
+) -> crate::Reply {
     let mut current = discover_packages(root)?;
     for app in current.iter_mut().filter(|p| p.entry.is_some()) {
-        let live = started
-            .iter()
-            .find(|p| p.id == app.id && p.grant == app.grant);
-        if let Some(old) = live
-            && old.status == "failed"
-        {
-            app.inactive("failed");
-            continue;
-        }
-        let ready = live.filter(|p| p.status == "ready" && p.entry == app.entry);
-        let unchanged = ready.is_some_and(|p| p.stamp.is_some() && p.stamp == app.stamp);
-        if !unchanged && !app.verified() {
-            app.inactive("untrusted");
-        } else if ready.is_some() {
-            app.status = "ready";
-        } else {
+        let Some((live, status)) = lookup(&app.id) else {
             app.inactive("restart");
+            continue;
+        };
+        if !same_revision(live, app) {
+            app.inactive("restart");
+        } else if status == "ready" {
+            app.status = status;
+        } else {
+            app.inactive(status);
         }
     }
-    Ok(current)
-}
-
-pub fn encode(apps: &[Package]) -> crate::Reply {
-    let json = serde_json::to_string(apps).map_err(|_| "catalog_io")?;
+    let json = serde_json::to_string(&current).map_err(|_| "catalog_io")?;
     if json.len() > 65536 {
         return Err("catalog_too_large");
     }
     Ok(json)
-}
-
-impl Grant {
-    fn permits(&self, manifest: &str, module: &str) -> bool {
-        (self.manifest == manifest && self.module == module)
-            || self.identities.contains(&format!("{manifest}/{module}"))
-    }
-}
-
-/// Resolve a caller's exact lifecycle scope without exposing other grants.
-pub fn scope(root: &Path, caller: &Package, id: &str) -> crate::Reply {
-    let rules = policy(root)?;
-    let path = caller.grant.targets.get(id);
-    let enabled = rules.enabled.get(id);
-    if path.is_none()
-        && (enabled.is_some() || rules.enabled.values().any(|g| g.targets.contains_key(id)))
-    {
-        return Err("not_authorized");
-    }
-    let mut identities = BTreeSet::new();
-    if let Some(grant) = enabled {
-        identities.clone_from(&grant.identities);
-        identities.insert(format!("{}/{}", grant.manifest, grant.module));
-    }
-    Ok(serde_json::json!({"path":path, "identities":identities}).to_string())
 }

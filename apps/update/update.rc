@@ -1,6 +1,0 @@
-#include <windows.h>
-#include <commctrl.h>
-2 24 "update.manifest"
-1 ICON "../resources/icon.ico"
-
-#include "layout.rc"

@@ -3,127 +3,31 @@ sources:
   base:
     repository: crli-idea/PlugHelm
     tag: v0.1.5
-    public_key: 9324d63aba285ff7778e899ff66521dcfdbd08aca5a659f18d6699823af4ce63
   desktop:
     repository: crli-idea/TrayGroups
     tag: v4.0.1
-    public_key: 4e7256ac80b827e68e4d615e7b94d3e1677ec8bc22f82f7db4f68d2272473b32
 apps:
 - id: plughelm.control
   version: 0.3.0
   source: base
   path: PlugHelm/control
-  grant:
-    access:
-    - list
-    - probe
-    - call
-    bindings:
-      ui.dpi.v1: plughelm.tray
-    calls:
-    - plughelm.tray/settings
-    - plughelm.control/settings
-    - plughelm.update/settings
-    - plughelm.update/check
-    - crli.capture/settings
-    - crli.capture/now
-    - crli.capture/open
-    - crli.capture/pause
-    - crli.capture/resume
-    - crli.capture/reload
-    - crli.tray-manager/groups
-    - crli.tray-manager/settings
-    - crli.tray-manager/refresh
-    - crli.tray-manager/restore
-    - crli.tray-manager/resume
-    - crli.wallpaper/settings
-    - crli.wallpaper/identify
-    - crli.wallpaper/apply
-    - crli.sshfs/settings
-    - crli.sshfs/check
 - id: plughelm.tray
   version: 0.3.0
   source: base
   path: PlugHelm/launcher
-  grant:
-    access:
-    - list
-    - call
-    - exit
-    bindings:
-      management.open.v1: plughelm.control
-    calls:
-    - plughelm.tray/settings
-    - plughelm.control/settings
-    - plughelm.update/settings
-    - plughelm.update/check
-    - crli.capture/settings
-    - crli.capture/now
-    - crli.capture/open
-    - crli.capture/pause
-    - crli.capture/resume
-    - crli.capture/reload
-    - crli.tray-manager/groups
-    - crli.tray-manager/settings
-    - crli.tray-manager/refresh
-    - crli.tray-manager/restore
-    - crli.tray-manager/resume
-    - crli.wallpaper/settings
-    - crli.wallpaper/identify
-    - crli.wallpaper/apply
-    - crli.sshfs/settings
-    - crli.sshfs/check
-- id: plughelm.update
-  version: 0.1.5
-  source: base
-  path: PlugHelm/update
-  grant:
-    access:
-    - list
-    - call
-    - revise
-    bindings:
-      ui.dpi.v1: plughelm.tray
-    targets:
-      plughelm.tray: PlugHelm/launcher
-      plughelm.control: PlugHelm/control
-      crli.capture: TrayGroups/desktop/capture
-      crli.tray-manager: TrayGroups/desktop/tray
-      crli.wallpaper: TrayGroups/desktop/wallpaper
-      crli.sshfs: TrayGroups/network/sshfs
 - id: crli.capture
   version: 0.2.0
   source: desktop
   path: TrayGroups/desktop/capture
-  grant:
-    access:
-    - call
-    bindings:
-      ui.dpi.v1: plughelm.tray
 - id: crli.tray-manager
   version: 0.2.0
   source: desktop
   path: TrayGroups/desktop/tray
-  grant:
-    access:
-    - call
-    bindings:
-      ui.dpi.v1: plughelm.tray
 - id: crli.wallpaper
   version: 0.1.0
   source: desktop
   path: TrayGroups/desktop/wallpaper
-  grant:
-    access:
-    - call
-    bindings:
-      ui.dpi.v1: plughelm.tray
 - id: crli.sshfs
   version: 0.1.0
   source: desktop
   path: TrayGroups/network/sshfs
-  grant:
-    access:
-    - call
-    bindings:
-      ui.dpi.v1: plughelm.tray

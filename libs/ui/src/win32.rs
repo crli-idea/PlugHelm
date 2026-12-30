@@ -144,7 +144,15 @@ impl<'a> Dialog<'a> {
     /// Use from a trusted build script, targeting Windows with rc.exe or windres.
     pub fn compile_app(self, body: Layout) -> Result<(), Error> {
         let (rc, adapter) = self.resizable(body)?;
-        compile_resources(&rc, &adapter);
+        compile_resources(&rc, &adapter, None);
+        Ok(())
+    }
+
+    /// For applications that own their message pump. Include the generated
+    /// resize.rs in the caller's own resize module; no v1 adapter is required.
+    pub fn compile_window(self, body: Layout, window: WindowResources<'_>) -> Result<(), Error> {
+        let (rc, adapter) = self.resizable(body)?;
+        compile_resources(&rc, &adapter, Some(window));
         Ok(())
     }
 
@@ -319,27 +327,64 @@ impl Control {
     }
 }
 
-fn compile_resources(layout: &str, adapter: &str) {
+/// Resource identifiers: icon 1, manifest 2. Extra dialogs come from Dialog::render.
+pub struct WindowResources<'a> {
+    pub icon: &'a [u8],
+    pub assembly: &'a str,
+    pub version: [u16; 4],
+    pub per_monitor: bool,
+    pub extra_dialogs: &'a str,
+}
+
+fn compile_resources(layout: &str, adapter: &str, window: Option<WindowResources<'_>>) {
     use std::{env, fs, path::PathBuf, process::Command};
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("run from a Cargo build script"));
     let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let object = out.join(if msvc { "dialog.res" } else { "dialog.o" });
-    fs::write(
-        out.join("dialog.manifest"),
-        include_bytes!("../native/dialog.manifest"),
-    )
-    .unwrap();
-    fs::write(
-        out.join("dialog.rc"),
-        format!("#include <windows.h>\n#include <commctrl.h>\n2 24 \"dialog.manifest\"\n{layout}"),
-    )
-    .unwrap();
-    let code = include_str!("../native/dialog.rs");
-    fs::write(
-        out.join("dialog.rs"),
-        format!("mod resize {{\n{adapter}\n}}\n{code}"),
-    )
-    .unwrap();
+    let mut rc =
+        String::from("#include <windows.h>\n#include <commctrl.h>\n2 24 \"dialog.manifest\"\n");
+    let (assembly, [a, b, c, d], dpi) = if let Some(w) = window {
+        assert!(
+            !w.assembly.is_empty()
+                && w.assembly
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        );
+        fs::write(out.join("window.ico"), w.icon).expect("write window icon");
+        rc.push_str("1 ICON \"window.ico\"\n");
+        rc.push_str(w.extra_dialogs);
+        fs::write(out.join("resize.rs"), adapter).unwrap();
+        (w.assembly, w.version, w.per_monitor)
+    } else {
+        let code = include_str!("../native/dialog.rs");
+        fs::write(
+            out.join("dialog.rs"),
+            format!("mod resize {{\n{adapter}\n}}\n{code}"),
+        )
+        .unwrap();
+        ("PlugHelm.NativeDialog", [0, 2, 0, 0], false)
+    };
+    let dpi = if dpi {
+        r#"<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
+    <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings></application>"#
+    } else {
+        ""
+    };
+    let manifest = format!(
+        include_str!("../native/dialog.manifest"),
+        assembly = assembly,
+        a = a,
+        b = b,
+        c = c,
+        d = d,
+        dpi = dpi
+    );
+    rc.push_str(layout);
+    fs::write(out.join("dialog.manifest"), manifest).unwrap();
+    fs::write(out.join("dialog.rc"), rc).unwrap();
+    println!("cargo:rerun-if-env-changed=WINDRES");
     let mut compiler = if msvc {
         let mut cmd = Command::new("rc.exe");
         cmd.args(["/nologo", "/c65001", "/fo", "dialog.res", "dialog.rc"]);

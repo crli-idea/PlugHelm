@@ -20,7 +20,7 @@ struct Instance {
 
 impl Instance {
     fn start(package: &catalog::Package) -> Result<Self, &'static str> {
-        let path = package.entry.as_ref().ok_or("not_authorized")?;
+        let path = package.entry.as_ref().ok_or("missing")?;
         let home = path
             .parent()
             .and_then(Path::parent)
@@ -32,7 +32,7 @@ impl Instance {
             return Err("invalid_location");
         }
         let data = data.to_str().ok_or("invalid_location")?;
-        // Only the Runtime loads a module, after the independent local grant check.
+        package.verify_for_load()?;
         let module = unsafe { Library::new(path) }.map_err(|_| "load_failed")?;
         let entry = unsafe {
             *module
@@ -66,11 +66,10 @@ struct Instances {
 static INSTANCES: std::sync::LazyLock<Mutex<Instances>> =
     std::sync::LazyLock::new(Default::default);
 impl Instances {
-    fn start(&mut self, root: &Path, pkg: &catalog::Package) -> Reply {
+    fn start(&mut self, pkg: &catalog::Package) -> Reply {
         if self.running.contains_key(&pkg.id) || self.blocked.contains(&pkg.id) {
             return Err("already_running");
         }
-        pkg.verify_for_load(root)?;
         let instance = Instance::start(pkg).inspect_err(|_| router::failed(pkg.clone()))?;
         self.running.insert(pkg.id.clone(), instance);
         Ok(String::new())
@@ -90,36 +89,18 @@ impl Instances {
     }
 }
 
-fn lifecycle(token: u64, caller: &catalog::Package, id: &str, start: Option<bool>) -> Reply {
+fn lifecycle(token: u64, id: &str, start: bool) -> Reply {
     let mut instances = INSTANCES.try_lock().map_err(|_| "busy")?;
-    router::ensure_idle(token)?;
-    let root = catalog::root().map_err(|_| "catalog_io")?;
-    let apps = catalog::discover_packages(&root)?;
-    if !instances.running.contains_key(&caller.id)
-        || !apps
-            .iter()
-            .any(|p| p.entry == caller.entry && p.ticket() == caller.ticket())
-    {
-        return Err("not_authorized");
-    }
-    caller.verify_for_load(&root)?;
-    let Some(start) = start else {
-        return catalog::scope(&root, caller, id);
-    };
-    let path = caller.grant.targets.get(id).ok_or("not_authorized")?;
-    let pkg = apps
-        .iter()
-        .find(|p| p.id == id && p.entry.is_some())
-        .ok_or("not_authorized")?;
-    let folder = root.join("plugins").join(path).join("app");
-    if pkg.entry.as_deref().and_then(Path::parent) != Some(&folder) {
-        return Err("not_authorized");
-    }
+    router::prepare(token, id, start)?;
     if start {
-        instances.start(&root, pkg)
+        let root = catalog::root().map_err(|_| "catalog_io")?;
+        let apps = catalog::discover_packages(&root)?;
+        let pkg = apps.iter().find(|p| p.id == id).ok_or("missing")?;
+        if pkg.entry.is_none() {
+            return Err(pkg.status);
+        }
+        instances.start(pkg)
     } else {
-        pkg.verify_for_load(&root)?;
-        router::detach(id)?;
         instances.stop(id)
     }
 }
@@ -172,9 +153,9 @@ fn main() -> io::Result<()> {
             let (_, packages) = session.as_ref().unwrap();
             let pkg = packages
                 .iter()
-                .find(|app| app.entry.is_some() && app.ticket() == data)
-                .ok_or("not_authorized")?;
-            INSTANCES.lock().unwrap().start(&root, pkg)
+                .find(|p| p.entry.is_some() && p.id == data)
+                .ok_or("missing")?;
+            INSTANCES.lock().unwrap().start(pkg)
         }
         LIST => router::list(),
         ACTION => router::action(data),

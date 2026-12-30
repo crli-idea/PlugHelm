@@ -18,6 +18,18 @@ pub mod ui {
 cargo test --manifest-path libs/ui/examples/native-app/Cargo.toml --locked
 ~~~
 
+## 已有窗口过程的应用
+
+将包的 `build` 设为 `"layout.rs"`，并把启用 `win32-rc` 的 dialog-layout 放入 `[build-dependencies]`。自己管理窗口过程和消息循环时，用 `Dialog::compile_window(body, WindowResources { ... })`，由调用方传入图标字节、程序集标识、四段版本号、是否声明 PerMonitorV2 和附加对话框（`Dialog::render` 的返回值或空字符串）。图标使用资源 1，manifest 使用资源 2。缩放模块写为：
+
+~~~rust
+mod resize {
+    include!(concat!(env!("OUT_DIR"), "/resize.rs"));
+}
+~~~
+
+Cargo 构建目录中生成全部资源。不再运行 Python 或在源码中保存生成文件。已有 `compile_app` 的窗口和消息适配接口不变。
+
 ## 从一个独立窗口开始
 
 把本目录单独复制到开发环境，在该目录用支持 Rust 2024 的工具链执行：

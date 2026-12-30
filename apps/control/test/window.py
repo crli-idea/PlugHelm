@@ -1,7 +1,6 @@
 """Windows UI test. Pass the folder with independently built binaries."""
 import ctypes as c
 import json
-import hashlib
 import yaml
 import os
 from pathlib import Path
@@ -269,11 +268,6 @@ def exercise(src, root):
     spec=yaml.safe_load(manifest.read_bytes())
     shutil.copy2(manifest,app)
     shutil.copy2(src/spec["entry"],app)
-    def digest(name):
-        return hashlib.sha256((app/name).read_bytes()).hexdigest()
-    grant=dict(manifest=digest("plugin.yml"),module=digest(spec["entry"]),access=["list","probe","call"],
-               calls=[spec["id"]+"/settings"])
-    (root/"config.yml").write_text(json.dumps({"enabled":{spec["id"]:grant}}))
     with sp.Popen([root/"plughelm.exe"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         assert json.loads(request(proc,1,1))[0]["status"]=="ready"
         runtime=int(request(proc,2,2))
@@ -294,8 +288,8 @@ def exercise(src, root):
         assert not u.IsWindow(main) and not u.IsWindow(dlg)
         print("PASS hide, reopen, shutdown and window destruction")
         time.sleep(.5)
-    grant["calls"]=[spec["id"]+"/show"]
-    (root/"config.yml").write_text(json.dumps({"enabled":{spec["id"]:grant}}))
+    del spec["actions"]["settings"]
+    (app/"plugin.yml").write_text(json.dumps(spec), encoding="utf8")
     with sp.Popen([root/"plughelm.exe"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         runtime=int(request(proc,1,2))
         request(proc,2,5,spec["id"]+"/show")
@@ -312,7 +306,7 @@ def exercise(src, root):
         assert not find("管理窗口设置",runtime)
         request(proc,3,4)
         assert proc.wait(8)==0
-    print("PASS no settings action without explicit self grant")
+    print("PASS no settings action when not declared")
 
 
 if __name__=="__main__":
