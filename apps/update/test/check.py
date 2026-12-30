@@ -100,11 +100,11 @@ def exercise(build,root):
                 u.SendMessageW(control(i),13,len(text),text)
                 return text.value
             if not select:return h,control,click,field
-            index=u.SendMessageW(control(10),0x158,-1,ITEM)
-            assert index>=0
-            u.SendMessageW(control(10),0x14e,index,0)
-            u.SendMessageW(h,0x111,10+65536,control(10))
-            wait(lambda:field(13)==public)
+            assert u.SendMessageW(control(10),0x1004,0,0)==2
+            u.SendMessageW(control(10),0x100,0x23,0) # End selects test.demo
+            wait(lambda:field(32)==ITEM and field(13)==public)
+            assert field(17)=='Test' and field(30)=='运行中'
+            assert not u.IsWindowVisible(control(29))
             return h,control,click,field
         h,control,click,field=show()
         assert '启动成功' in field(18),field(18)
@@ -119,9 +119,11 @@ def exercise(build,root):
         expect('周期')
         u.SendMessageW(control(14),12,0,'2')
         command('settings')
+        wait(lambda:u.IsWindowVisible(h) and u.IsWindowEnabled(control(16)))
         assert field(14)=='2'
-        click(16)
+        assert u.PostMessageW(control(16),0xf5,0,0)
         expect('已保存')
+        assert yaml.safe_load(config.read_text())['sources'][ITEM]['interval_hours']==2
         assert 'public_key' not in config.read_text() and str(feed) not in config.read_text()
         assert '# keep' in config.read_text() and 'unknown: yes' in config.read_text()
         click(11)
@@ -171,9 +173,9 @@ def exercise(build,root):
         assert not start()
         h,control,click,field=show(False)
         assert field(14)=='0',(field(14),field(18))
-        click(24)
-        wait(lambda:u.IsWindowVisible(control(12)))
-        for i,value in [(10,ITEM),(12,str(feed)),(13,public),(14,'0')]:
+        click(28)
+        wait(lambda:u.IsWindowVisible(control(29)))
+        for i,value in [(29,ITEM),(12,str(feed)),(13,public),(14,'0')]:
             u.SendMessageW(control(i),12,0,value)
         click(16)
         expect('已保存')

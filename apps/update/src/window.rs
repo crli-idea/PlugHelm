@@ -23,7 +23,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         if resize::needs_default(m, w) {
             PostMessageW(h, DEFAULTS, 0, 0);
         }
-        if resize::handle(h, m, w, l) {
+        let handled = resize::handle(h, m, w, l);
+        if m == WM_SIZE {
+            columns(GetDlgItem(h, 10));
+        }
+        if handled {
             return 1;
         }
         match m {
@@ -31,10 +35,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             WM_CLOSE | WM_COMMAND if m == WM_CLOSE || w == 2 => {
                 ShowWindow(h, SW_HIDE);
             }
-            WM_COMMAND if w as u16 == 10 && w >> 16 == CBN_SELCHANGE as usize => {
-                PostMessageW(h, CLICK, 10, 0);
+            WM_NOTIFY if w == 10 && l != 0 && (*(l as *const NMHDR)).code == LVN_ITEMCHANGED => {
+                let n = &*(l as *const NMLISTVIEW);
+                if n.uOldState & LVIS_SELECTED == 0 && n.uNewState & LVIS_SELECTED != 0 {
+                    PostMessageW(h, CLICK, 10, 0);
+                }
             }
-            WM_COMMAND if matches!(w, 11 | 16 | 20..=24) => {
+            WM_COMMAND if matches!(w, 11 | 16 | 20..=24 | 28) => {
                 PostMessageW(h, CLICK, w, 0);
             }
             _ => return 0,
@@ -45,7 +52,40 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+fn columns(list: HWND) {
+    unsafe {
+        let mut bounds = RECT::default();
+        if GetClientRect(list, &mut bounds) != 0 {
+            let width = bounds.right as isize;
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, width * 63 / 100);
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, width * 37 / 100);
+        }
+    }
+}
+
+fn setup_list(list: HWND) {
+    unsafe {
+        SetWindowTheme(list, windows_sys::core::w!("Explorer"), std::ptr::null());
+        SendMessageW(
+            list,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            0,
+            (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as _,
+        );
+        for (i, title) in ["应用", "版本"].iter().enumerate() {
+            let mut text = wide(title);
+            let column = LVCOLUMNW {
+                mask: LVCF_TEXT,
+                pszText: text.as_mut_ptr(),
+                ..Default::default()
+            };
+            SendMessageW(list, LVM_INSERTCOLUMNW, i, &column as *const _ as _);
+        }
+    }
+}
+
 struct View {
+    ids: Vec<String>,
     h: HWND,
     session: Session,
     tx: mpsc::SyncSender<Work>,
@@ -68,9 +108,29 @@ impl View {
             SetDlgItemTextW(self.h, id, wide(s).as_ptr());
         }
     }
-    fn select(&mut self) -> Result<()> {
+    fn select(&mut self, id: String) -> Result<()> {
         self.confirm = None;
-        self.selected = self.text(10);
+        self.selected = id;
+        let adding = self.selected.is_empty();
+        self.set(29, "");
+        unsafe {
+            for i in [17, 30, 29, 31] {
+                ShowWindow(
+                    GetDlgItem(self.h, i),
+                    if adding == matches!(i, 29 | 31) {
+                        SW_SHOWNA
+                    } else {
+                        SW_HIDE
+                    },
+                );
+            }
+            for i in [20, 21, 22, 23, 24] {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    GetDlgItem(self.h, i),
+                    (!adding).into(),
+                );
+            }
+        }
         let cfg = self
             .cfg
             .sources
@@ -78,7 +138,7 @@ impl View {
             .cloned()
             .unwrap_or_default();
         let default = self.apps.get(&self.selected).and_then(|a| a.declared());
-        let custom = !cfg.source.is_empty();
+        let custom = adding || !cfg.source.is_empty();
         let display = cfg.resolve(self.apps.get(&self.selected));
         self.set(12, &display.source);
         self.set(13, &display.public_key);
@@ -91,9 +151,9 @@ impl View {
         self.set(
             27,
             match default {
-                Some(s) if s.public_key.is_empty() => "开发包 · 仅检查发布状态，未附带验证公钥。",
-                Some(_) => "来自已验证的应用清单，更新时自动校验签名。",
-                None => "可使用自定义来源添加受信任的本地包。",
+                Some(s) if s.public_key.is_empty() => "未提供验证公钥",
+                Some(_) => "安装前自动验证签名",
+                None => "请指定可信的更新来源",
             },
         );
         unsafe {
@@ -105,27 +165,36 @@ impl View {
             CheckDlgButton(self.h, 15, cfg.automatic.into());
         }
         let current = self.apps.get(&self.selected);
-        let info = match current {
-            Some(a) => format!(
-                "{}   ·   {}   ·   {}",
-                a.name,
-                a.version,
-                match a.status.as_str() {
-                    "ready" => "运行中",
-                    "disabled" => "未启用",
-                    "failed" => "启动失败",
-                    "untrusted" => "未授权",
-                    "restart" => "等待重启",
-                    _ => "不可用",
-                }
-            ),
-            None => "未安装。新应用安装后默认不启用。".into(),
-        };
-        self.set(17, &info);
+        self.set(17, current.map_or(&self.selected, |a| &a.name));
+        self.set(
+            30,
+            match current.map(|a| a.status.as_str()) {
+                Some("ready") => "运行中",
+                Some("disabled") => "未启用",
+                Some("failed") => "启动失败",
+                Some("untrusted") => "未授权",
+                Some("restart") => "待重启",
+                Some(_) => "不可用",
+                None => "未安装",
+            },
+        );
+        self.set(32, if adding { "" } else { &self.selected });
+        self.set(
+            21,
+            if current.is_some() {
+                "安装更新"
+            } else {
+                "安装应用"
+            },
+        );
         self.result();
         Ok(())
     }
     fn result(&self) {
+        if self.selected.is_empty() {
+            self.set(18, "输入应用 ID 和可信来源，保存后即可安装。");
+            return;
+        }
         let history = self.reports.messages.lock().unwrap();
         self.set(
             18,
@@ -147,27 +216,59 @@ impl View {
         let mut ids: std::collections::BTreeSet<_> = self.apps.keys().cloned().collect();
         ids.extend(self.cfg.sources.keys().cloned());
         self.loaded = true;
-        let selected = if ids.contains(&self.selected) {
-            self.selected.clone()
-        } else {
-            ids.first().cloned().unwrap_or_default()
-        };
+        self.ids = ids.into_iter().collect();
+        let index = self
+            .ids
+            .iter()
+            .position(|id| id == &self.selected)
+            .unwrap_or(0);
         unsafe {
-            let combo = GetDlgItem(self.h, 10);
-            SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-            for id in ids {
-                SendMessageW(combo, CB_ADDSTRING, 0, wide(&id).as_ptr() as _);
+            let list = GetDlgItem(self.h, 10);
+            SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+            for (i, id) in self.ids.iter().enumerate() {
+                let app = self.apps.get(id);
+                let status = app.map_or("未安装", |a| a.version.as_str());
+                for (col, value) in [app.map_or(id.as_str(), |a| a.name.as_str()), status]
+                    .iter()
+                    .enumerate()
+                {
+                    let mut text = wide(value);
+                    let item = LVITEMW {
+                        mask: LVIF_TEXT,
+                        iItem: i as _,
+                        iSubItem: col as _,
+                        pszText: text.as_mut_ptr(),
+                        ..Default::default()
+                    };
+                    SendMessageW(
+                        list,
+                        if col == 0 {
+                            LVM_INSERTITEMW
+                        } else {
+                            LVM_SETITEMTEXTW
+                        },
+                        i,
+                        &item as *const _ as _,
+                    );
+                }
             }
+            columns(list);
+            let state = LVITEMW {
+                stateMask: LVIS_SELECTED | LVIS_FOCUSED,
+                state: LVIS_SELECTED | LVIS_FOCUSED,
+                ..Default::default()
+            };
+            SendMessageW(list, LVM_SETITEMSTATE, index, &state as *const _ as _);
+            SendMessageW(list, LVM_ENSUREVISIBLE, index, 0);
         }
-        self.set(10, &selected);
-        self.select()
+        self.select(self.ids.get(index).cloned().unwrap_or_default())
     }
     fn custom(&self) -> bool {
         unsafe { IsDlgButtonChecked(self.h, 24) == BST_CHECKED }
     }
     fn source_mode(&self) {
         let custom = self.custom();
-        for id in [12, 13, 25, 26, 19, 27] {
+        for id in [12, 13, 25, 26, 19, 27, 33, 34] {
             let visible = custom == matches!(id, 12 | 13 | 25 | 26);
             unsafe {
                 ShowWindow(
@@ -188,10 +289,50 @@ impl View {
     }
 
     fn click(&mut self, w: usize) -> Result<()> {
-        let id = self.text(10);
+        let id = if self.selected.is_empty() {
+            self.text(29)
+        } else {
+            self.selected.clone()
+        };
         let prior = self.confirm.take();
         match w {
-            10 => return self.select(),
+            10 => {
+                let i = unsafe {
+                    SendMessageW(
+                        GetDlgItem(self.h, 10),
+                        LVM_GETNEXTITEM,
+                        usize::MAX,
+                        LVNI_SELECTED as _,
+                    )
+                };
+                if let Some(next) = self.ids.get(i as usize)
+                    && next != &self.selected
+                {
+                    return self.select(next.clone());
+                }
+                return Ok(());
+            }
+            28 => {
+                unsafe {
+                    let item = LVITEMW {
+                        stateMask: LVIS_SELECTED,
+                        ..Default::default()
+                    };
+                    SendMessageW(
+                        GetDlgItem(self.h, 10),
+                        LVM_SETITEMSTATE,
+                        usize::MAX,
+                        &item as *const _ as _,
+                    );
+                }
+                self.select(String::new())?;
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(
+                        self.h, 29,
+                    ));
+                }
+                return Ok(());
+            }
             11 => return self.refresh(),
             24 => {
                 self.source_mode();
@@ -203,6 +344,9 @@ impl View {
             return Err("请刷新并选择应用。");
         }
         if w == 16 {
+            if self.selected.is_empty() && self.ids.contains(&id) {
+                return Err("此应用已在列表中，请选中它修改来源。");
+            }
             let draft = self.draft()?;
             if self.custom() && (draft.source.is_empty() || draft.public_key.is_empty()) {
                 return Err("自定义来源需要发布地址和验证公钥。");
@@ -283,7 +427,9 @@ pub fn run(
             return;
         }
         reports.hwnd.store(h as usize, Ordering::Release);
+        setup_list(GetDlgItem(h, 10));
         let mut view = View {
+            ids: Vec::new(),
             h,
             session,
             tx,
@@ -310,7 +456,15 @@ pub fn run(
                         {
                             view.set(18, e);
                         }
-                        ShowWindow(h, SW_RESTORE);
+                        let opening = IsWindowVisible(h) == 0;
+                        if opening || IsIconic(h) != 0 {
+                            ShowWindow(h, SW_RESTORE);
+                        }
+                        if opening {
+                            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(
+                                h, 10,
+                            ));
+                        }
                         SetForegroundWindow(h);
                     }
                     RESULT if m.hwnd == h && view.confirm.is_none() && IsWindowVisible(h) != 0 => {
