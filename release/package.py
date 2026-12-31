@@ -77,5 +77,6 @@ if __name__ == "__main__":
     archive = out / (plan["repo"]+"-"+tag+"-windows-x64.zip")
     if len(sys.argv) == 2:
         bundle(archive)
+        publish(archive, {"sha256": sha(archive.read_bytes())})
     else:
         publish(archive, json.loads(Path(sys.argv[2]).read_bytes()))

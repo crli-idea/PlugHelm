@@ -15,3 +15,5 @@ Manager 扫描 plugins/，读取 group.yml 和 app/plugin.yml。清单声明 ID�
 插件包只需要 plugin.yml、入口库和资源。metadata 可以写 distribution.source: github:owner/repository，以及可选的 distribution.asset。Core 只透传这些字段，不访问网络。
 
 未来的 update App 应扫描来源字段，列出候选版本；停止目标 App 后下载到临时目录，校验 ZIP 内的 ID、平台、ABI 和 release.json 中的文件 SHA-256，再原子替换 App 目录，保留 config.yml、data/ 和日志，失败时恢复备份。更新 Core 或正在运行的 update 程序时使用独立的短生命周期替换进程。
+
+默认临时目录是 update 插件目录下的 temp。helper 只处理更新计划记录的进程和路径，不按进程名杀进程，也不强制卸载单个 DLL。插件停止失败时，只有用户明确选择强制恢复，才允许终止本次会话的整个 Manager/Runtime；替换后必须验证启动，否则回滚。

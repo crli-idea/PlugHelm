@@ -1,0 +1,14 @@
+id: plughelm.update
+name: PlugHelm 更新
+version: "0.1.0"
+metadata:
+  distribution.source: github:crli-idea/PlugHelm
+platform: windows
+mode: resident
+abi: 1
+entry: plughelm_update.dll
+actions:
+  settings: 更新设置
+  check: 检查更新
+  apply: 应用已准备的更新
+  force: 强制退出 Runtime 后应用更新
