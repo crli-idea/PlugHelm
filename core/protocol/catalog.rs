@@ -31,6 +31,7 @@ pub struct Package {
     pub id: String,
     pub name: String,
     pub version: String,
+    pub folder: String,
     pub groups: Vec<(String, String)>,
     pub provides: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -47,12 +48,14 @@ pub struct Package {
     stamp: Option<(u64, std::time::SystemTime)>,
 }
 
+/// 以当前可执行文件所在目录作为规范化的安装根目录。
 pub fn root() -> std::io::Result<PathBuf> {
     let mut dir = env::current_exe()?;
     dir.pop();
     dir.canonicalize()
 }
 
+/// 检查标识长度、字符集及点分段是否有效。
 pub fn key(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 96
@@ -61,6 +64,7 @@ pub fn key(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_.".contains(&c))
 }
 
+/// 只接受包目录内的单层文件名，拒绝越界路径。
 fn file(dir: &Path, name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
     if !matches!(path.components().next(), Some(Component::Normal(_)))
@@ -74,6 +78,7 @@ fn file(dir: &Path, name: &str) -> Option<PathBuf> {
     (real.parent()? == dir).then_some(real)
 }
 
+/// 读取目录内不超过 64 KiB 的小文件。
 fn small_file(dir: &Path, name: &str) -> Option<Vec<u8>> {
     let path = file(dir, name)?;
     if path.metadata().ok()?.len() > 65536 {
@@ -83,6 +88,7 @@ fn small_file(dir: &Path, name: &str) -> Option<Vec<u8>> {
 }
 
 impl Package {
+    /// 标记包不可用，同时撤销入口和对外声明。
     fn inactive(&mut self, status: &'static str) {
         self.status = status;
         self.entry = None;
@@ -92,7 +98,7 @@ impl Package {
         self.queries.clear();
     }
 
-    // Reopen only this package before loading; discovery may precede START.
+    /// 加载前重新检查磁盘上的包，拒绝发现后已变化的版本。
     pub fn verify_for_load(&self) -> Result<(), &'static str> {
         let dir = self
             .entry
@@ -108,6 +114,7 @@ impl Package {
         }
     }
 
+    /// 解析清单并核对入口及声明，不执行模块代码。
     fn inspect(&mut self, dir: &Path) -> Option<()> {
         let bytes = small_file(dir, "plugin.yml")?;
         let m: Manifest = serde_yaml_ng::from_slice(&bytes).ok()?;
@@ -165,6 +172,7 @@ impl Package {
     }
 }
 
+/// 比较包声明和入口文件记录，判断磁盘与实例是否仍为同一修订。
 fn same_revision(left: &Package, right: &Package) -> bool {
     left.id == right.id
         && left.name == right.name
@@ -178,7 +186,7 @@ fn same_revision(left: &Package, right: &Package) -> bool {
         && left.actions == right.actions
 }
 
-// Only a marked group is traversed. Never walk application data or resources.
+/// 只递归进入带分组标记的目录，限制嵌套深度并记录分组路径。
 fn discover(
     parent: &Path,
     groups: &mut Vec<(String, String)>,
@@ -219,6 +227,7 @@ fn discover(
             id: format!("?{}", item.file_name().to_string_lossy()),
             name: item.file_name().to_string_lossy().into_owned(),
             status: "invalid",
+            folder: item.file_name().to_string_lossy().into_owned(),
             groups: groups.clone(),
             ..Default::default()
         };
@@ -230,6 +239,7 @@ fn discover(
     Ok(())
 }
 
+/// 枚举安装根目录中的包，并标出标识重复的项。
 pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
     let root = root.canonicalize().map_err(|_| "catalog_io")?;
     let plugins = root.join("plugins");
@@ -252,18 +262,19 @@ pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
     Ok(result)
 }
 
-// Only the Runtime owns live status. Discovery never changes the running module.
+/// 合并磁盘清单与实时状态，列举操作本身不改变实例。
 pub fn listing<'a>(
-    root: &Path,
+    mut current: Vec<Package>,
     lookup: impl Fn(&str) -> Option<(&'a Package, &'static str)>,
 ) -> crate::Reply {
-    let mut current = discover_packages(root)?;
     for app in current.iter_mut().filter(|p| p.entry.is_some()) {
         let Some((live, status)) = lookup(&app.id) else {
             app.inactive("restart");
             continue;
         };
-        if !same_revision(live, app) {
+        if status == "cleanup_failed" {
+            app.inactive(status);
+        } else if !same_revision(live, app) {
             app.inactive("restart");
         } else if status == "ready" {
             app.status = status;

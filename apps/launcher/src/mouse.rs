@@ -1,10 +1,15 @@
+use crate::window_thread::wide;
 mod resize {
     include!(concat!(env!("OUT_DIR"), "/resize.rs"));
 }
 use crate::{
+    shell::{self, DOUBLE, PRESS, RIGHT, SINGLE},
+    window_thread,
+};
+use logic::{
+    clicks::{Clicks, Decision},
     config::{Config, DEFAULTS},
     session::Menu,
-    shell,
 };
 use std::{io, path::PathBuf, ptr::null_mut, time::Instant};
 use windows_sys::Win32::{
@@ -13,22 +18,19 @@ use windows_sys::Win32::{
 };
 
 pub const SETTINGS: u32 = WM_APP + 5;
-pub const SINGLE: u32 = WM_APP + 6;
-pub const DOUBLE: u32 = WM_APP + 7;
-pub const RIGHT: u32 = WM_APP + 8;
 pub const APPLY: u32 = WM_APP + 9;
 pub const RESET: u32 = WM_APP + 13;
-pub const PRESS: u32 = WM_APP + 11;
 pub const TIMER: usize = 3;
 pub struct Mouse {
     config: Config,
     dpi_file: PathBuf,
-    clicks: crate::clicks::Clicks,
+    clicks: Clicks,
     dialog: HWND,
-    choices: Vec<(String, String)>,
+    choices: Vec<String>,
 }
 
 impl Mouse {
+    /// 载入鼠标配置并确定该窗口的私有缩放文件。
     pub fn load(path: PathBuf) -> io::Result<Self> {
         Ok(Self {
             dpi_file: path.with_file_name("data").join("window-dpi"),
@@ -39,8 +41,8 @@ impl Mouse {
         })
     }
 
-    pub fn resolve(&mut self, h: HWND, msg: u32, pos: usize) -> Option<(String, usize)> {
-        use crate::clicks::Decision;
+    /// 将通知区域消息和定时器事件解析成已绑定动作及点击位置。
+    pub fn resolve(&mut self, h: HWND, msg: u32, pos: usize) -> Option<(&str, usize)> {
         let now = Instant::now();
         let clicks = &mut self.clicks;
         let keys = &self.config.keys;
@@ -74,51 +76,79 @@ impl Mouse {
             }
             _ => return None,
         };
-        Some((keys[key].clone(), at))
+        Some((&keys[key], at))
     }
 
+    /// 显示设置错误，或清除上次的提示。
     fn feedback(&self, error: Option<&str>) {
-        unsafe {
-            if let Some(text) = error {
-                let label: Vec<_> = text.encode_utf16().chain([0]).collect();
-                SetDlgItemTextW(self.dialog, 48, label.as_ptr());
-            }
-            for (id, on) in [(46, error.is_none()), (48, error.is_some())] {
-                ShowWindow(
-                    GetDlgItem(self.dialog, id),
-                    if on { SW_SHOW } else { SW_HIDE },
-                );
-            }
+        let controls = window_thread::Controls(self.dialog);
+        if let Some(text) = error {
+            controls.text(48, text);
         }
+        controls.show(46, error.is_none());
+        controls.show(48, error.is_some());
     }
 
+    /// 返回供其他窗口继承的默认缩放值。
     pub fn default_dpi(&self) -> i32 {
         self.config.dpi
     }
 
+    /// 把编辑控件恢复到默认选项，等待用户确认。
     pub fn reset(&self) {
         self.feedback(None);
         unsafe {
             SetDlgItemInt(self.dialog, 44, 0, 0);
             SendDlgItemMessageW(self.dialog, 49, CB_SETCURSEL, 0, 0);
             SendDlgItemMessageW(self.dialog, 50, BM_SETCHECK, 0, 0);
-            for (i, key) in DEFAULTS.iter().enumerate() {
-                let combo = GetDlgItem(self.dialog, 40 + i as i32);
-                for index in 0..SendMessageW(combo, CB_GETCOUNT, 0, 0) {
-                    let n = SendMessageW(combo, CB_GETITEMDATA, index as usize, 0);
-                    if self
-                        .choices
-                        .get(n as usize)
-                        .is_some_and(|(id, _)| id == key)
-                    {
-                        SendMessageW(combo, CB_SETCURSEL, index as usize, 0);
-                        break;
-                    }
-                }
+        }
+        self.select(DEFAULTS);
+    }
+
+    /// 按动作键恢复三种鼠标手势的选中项。
+    fn select(&self, keys: [&str; 3]) {
+        for (i, key) in keys.into_iter().enumerate() {
+            if let Some(index) = self.choices.iter().position(|id| id == key) {
+                unsafe { SendDlgItemMessageW(self.dialog, 40 + i as i32, CB_SETCURSEL, index, 0) };
             }
         }
     }
 
+    /// 用最新菜单填充下拉框，并保留下标对应的动作键。
+    fn populate(&mut self, menus: Vec<Menu>) {
+        let h = self.dialog;
+        self.choices.clear();
+        for id in 40..=42 {
+            unsafe { SendDlgItemMessageW(h, id, CB_RESETCONTENT, 0, 0) };
+        }
+        // Unsorted combos share indices. Only double-click has the final "same" row.
+        let add = |keys: &mut Vec<String>, key: String, label: &str| {
+            let text = wide(label);
+            for id in 40..=42 {
+                if id == 41 || key != "same" {
+                    unsafe { SendDlgItemMessageW(h, id, CB_ADDSTRING, 0, text.as_ptr() as _) };
+                }
+            }
+            keys.push(key);
+        };
+        add(&mut self.choices, "open".into(), "打开管理界面");
+        add(&mut self.choices, "menu".into(), "显示托盘菜单");
+        add(&mut self.choices, "none".into(), "不执行操作");
+        for (app, actions) in menus {
+            for (key, label) in actions {
+                add(&mut self.choices, key, &format!("{app}  ·  {label}"));
+            }
+        }
+        for key in &self.config.keys {
+            if key != "same" && !self.choices.contains(key) {
+                add(&mut self.choices, key.clone(), &format!("不可用：{key}"));
+            }
+        }
+        add(&mut self.choices, "same".into(), "跟随单击（单击立即响应）");
+        self.select(self.config.keys.each_ref().map(String::as_str));
+    }
+
+    /// 打开或激活鼠标设置页，避免覆盖正在编辑的选项。
     pub fn settings(&mut self, h: HWND, menus: Vec<Menu>) {
         unsafe {
             if IsWindowVisible(self.dialog) != 0 {
@@ -130,12 +160,10 @@ impl Mouse {
                 return;
             }
             if self.dialog.is_null() {
-                let Ok(module) = shell::module() else { return };
-                self.dialog = create_settings(module, h);
-                if self.dialog.is_null() {
-                    shell::warn("无法打开鼠标设置");
-                    return;
-                }
+                let Ok(dlg) = window_thread::create_dialog(h, 201, Some(dialog)) else {
+                    return shell::warn("无法打开鼠标设置");
+                };
+                self.dialog = dlg;
                 resize::remember_dpi(self.dialog, self.dpi_file.clone());
             }
             resize::set_default(self.dialog, Some(self.config.dpi));
@@ -145,59 +173,24 @@ impl Mouse {
             } else {
                 format!("所有应用默认固定为 {} DPI", self.config.dpi)
             };
-            let label: Vec<_> = caption.encode_utf16().chain([0]).collect();
-            SetDlgItemTextW(self.dialog, 50, label.as_ptr());
-            SendDlgItemMessageW(
-                self.dialog,
-                50,
-                BM_SETCHECK,
-                (self.config.dpi != 0) as usize,
-                0,
-            );
+            window_thread::Controls(self.dialog).text(50, &caption);
+            let fixed = self.config.dpi != 0;
+            SendDlgItemMessageW(self.dialog, 50, BM_SETCHECK, fixed.into(), 0);
             self.feedback(None);
-            self.choices = vec![
-                ("open".into(), "打开管理界面".into()),
-                ("menu".into(), "显示托盘菜单".into()),
-                ("none".into(), "不执行操作".into()),
-            ];
-            for (app, actions) in menus {
-                for (key, name) in actions {
-                    self.choices.push((key, format!("{app}  ·  {name}")));
-                }
-            }
-            for key in &self.config.keys {
-                if key != "same" && !self.choices.iter().any(|(id, _)| id == key) {
-                    self.choices.push((key.clone(), format!("不可用：{key}")));
-                }
-            }
-            self.choices
-                .push(("same".into(), "跟随单击（单击立即响应）".into()));
-            for (i, key) in self.config.keys.iter().enumerate() {
-                let combo = GetDlgItem(self.dialog, 40 + i as i32);
-                SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-                for (choice, (id, label)) in self.choices.iter().enumerate() {
-                    if i != 1 && id == "same" {
-                        continue;
-                    }
-                    let text: Vec<_> = label.encode_utf16().chain([0]).collect();
-                    let index = SendMessageW(combo, CB_ADDSTRING, 0, text.as_ptr() as isize);
-                    SendMessageW(combo, CB_SETITEMDATA, index as usize, choice as isize);
-                    if id == key {
-                        SendMessageW(combo, CB_SETCURSEL, index as usize, 0);
-                    }
-                }
-            }
+            self.populate(menus);
             SetDlgItemInt(self.dialog, 44, self.config.delay, 0);
             ShowWindow(self.dialog, SW_SHOW);
             SetForegroundWindow(self.dialog);
         }
     }
+    /// 把对话框键盘消息交给可见的设置窗口。
     pub fn handle(&self, msg: &MSG) -> bool {
         unsafe {
             IsWindowVisible(self.dialog) != 0
                 && (resize::input(self.dialog, msg) || IsDialogMessageW(self.dialog, msg) != 0)
         }
     }
+    /// 读取并校验编辑值，保存成功后关闭设置页，失败时显示原因。
     pub fn apply(&mut self) {
         let h = self.dialog;
         if unsafe { IsWindowVisible(h) } == 0 {
@@ -205,11 +198,10 @@ impl Mouse {
         }
         let keys = std::array::from_fn(|i| {
             let n = unsafe { SendDlgItemMessageW(h, 40 + i as i32, CB_GETCURSEL, 0, 0) };
-            let choice =
-                unsafe { SendDlgItemMessageW(h, 40 + i as i32, CB_GETITEMDATA, n as usize, 0) };
             self.choices
-                .get(choice as usize)
-                .map_or_else(|| self.config.keys[i].clone(), |p| p.0.clone())
+                .get(n as usize)
+                .unwrap_or(&self.config.keys[i])
+                .clone()
         });
         let mut ok = 0;
         let delay = unsafe { GetDlgItemInt(h, 44, &mut ok, 0) };
@@ -247,40 +239,16 @@ impl Mouse {
     }
 }
 
-unsafe fn create_settings(module: HMODULE, owner: HWND) -> HWND {
-    unsafe {
-        let dlg = CreateDialogParamW(module, 201usize as _, owner, Some(dialog), 0);
-        if !dlg.is_null() {
-            let icon = LoadIconW(module, 1usize as _);
-            for kind in [ICON_BIG, ICON_SMALL] {
-                SendMessageW(dlg, WM_SETICON, kind as usize, icon as isize);
-            }
-        }
-        dlg
-    }
-}
-
+/// 处理设置控件命令并把需访问配置的操作交给所属线程。
 unsafe extern "system" fn dialog(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     unsafe {
         if resize::handle(h, msg, w, l) {
             return 1;
         }
-        match msg {
-            WM_INITDIALOG => return 1,
-            WM_CLOSE => {
-                ShowWindow(h, SW_HIDE);
-            }
-            WM_COMMAND if w == IDCANCEL as usize => {
-                ShowWindow(h, SW_HIDE);
-            }
-            WM_COMMAND if w == IDOK as usize => {
-                PostMessageW(GetWindow(h, GW_OWNER), APPLY, 0, 0);
-            }
-            WM_COMMAND if w == 43 => {
-                PostMessageW(GetWindow(h, GW_OWNER), RESET, 0, 0);
-            }
-            _ => return 0,
+        if msg == WM_COMMAND && w == 43 {
+            PostMessageW(GetWindow(h, GW_OWNER), RESET, 0, 0);
+            return 1;
         }
-        1
+        window_thread::form_message(h, msg, w, APPLY)
     }
 }

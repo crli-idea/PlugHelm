@@ -6,4 +6,6 @@ PlugHelm 是轻量 Rust 插件运行平台。Manager 发现 plugin.yml，共享 
 
 运行目录包含 plughelm.exe、plughelm-runtime.exe 和 plugins/。执行 plughelm.exe --run 会启动所有有效 App；没有有效 App 时正常退出。管理入口通过公开能力 management.open.v1 发现，不写死某个 App 名称。
 
-验证：python -B core/test/boundaries.py、python -B core/test/empty_core.py、cargo build --release --locked --manifest-path core/Cargo.toml。
+开发入口：[架构优先](AGENTS.md) · [职责边界](docs/architecture.md) · [开发规范](docs/development.md) · [验收顺序与命令](docs/acceptance.md)。
+
+Core 独立验证：python -B core/test/empty_core.py、cargo build --release --locked --manifest-path core/Cargo.toml。

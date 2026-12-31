@@ -1,10 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod instances;
 mod router;
 use libloading::Library;
 use plughelm_protocol::{ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, serve};
 use std::{
-    collections::BTreeMap,
     fs::{File, TryLockError},
     io,
     path::Path,
@@ -13,12 +13,16 @@ use std::{
 };
 
 type Entry = unsafe extern "C" fn(u32, *const u8, usize) -> i32;
+const LEASE: &str = ".plughelm.lock";
 struct Instance {
-    module: Library,
+    _module: Library,
+    token: u64,
+    busy: Mutex<()>,
     entry: Entry,
 }
 
 impl Instance {
+    /// 重新核对包后加载入口，绑定实例上下文并启动。
     fn start(package: &catalog::Package) -> Result<Self, &'static str> {
         let path = package.entry.as_ref().ok_or("missing")?;
         let home = path
@@ -44,11 +48,16 @@ impl Instance {
             ctx.bind(entry)?;
         }
         invoke(entry, 1, data)?;
-        ctx.publish(package.clone(), entry);
-        Ok(Self { module, entry })
+        Ok(Self {
+            _module: module,
+            entry,
+            token: ctx.token,
+            busy: Mutex::new(()),
+        })
     }
 }
 
+/// 通过统一入口调用模块，把返回码转换成运行时结果。
 fn invoke(entry: Entry, op: u32, s: &str) -> Reply {
     if unsafe { entry(op, s.as_ptr(), s.len()) } == 0 {
         Ok(String::new())
@@ -57,76 +66,15 @@ fn invoke(entry: Entry, op: u32, s: &str) -> Reply {
     }
 }
 
-// One owner for native handles. A failed STOP is quarantined until process exit.
-#[derive(Default)]
-struct Instances {
-    running: BTreeMap<String, Instance>,
-    blocked: std::collections::BTreeSet<String>,
-}
-static INSTANCES: std::sync::LazyLock<Mutex<Instances>> =
-    std::sync::LazyLock::new(Default::default);
-impl Instances {
-    fn start(&mut self, pkg: &catalog::Package) -> Reply {
-        if self.running.contains_key(&pkg.id) || self.blocked.contains(&pkg.id) {
-            return Err("already_running");
-        }
-        let instance = Instance::start(pkg).inspect_err(|_| router::failed(pkg.clone()))?;
-        self.running.insert(pkg.id.clone(), instance);
-        Ok(String::new())
-    }
-    fn stop(&mut self, id: &str) -> Reply {
-        if self.blocked.contains(id) {
-            return Err("cleanup_failed");
-        }
-        if let Some(instance) = self.running.remove(id)
-            && invoke(instance.entry, 3, "").is_err()
-        {
-            std::mem::forget(instance.module);
-            self.blocked.insert(id.to_owned());
-            return Err("cleanup_failed");
-        }
-        Ok(String::new())
-    }
-}
-
-fn lifecycle(token: u64, id: &str, start: bool) -> Reply {
-    let mut instances = INSTANCES.try_lock().map_err(|_| "busy")?;
-    router::prepare(token, id, start)?;
-    if start {
-        let root = catalog::root().map_err(|_| "catalog_io")?;
-        let apps = catalog::discover_packages(&root)?;
-        let pkg = apps.iter().find(|p| p.id == id).ok_or("missing")?;
-        if pkg.entry.is_none() {
-            return Err(pkg.status);
-        }
-        instances.start(pkg)
-    } else {
-        instances.stop(id)
-    }
-}
-
-fn finish() -> Reply {
-    let mut apps = INSTANCES.lock().unwrap();
-    router::close();
-    for id in apps.running.keys().cloned().collect::<Vec<_>>() {
-        let _ = apps.stop(&id);
-    }
-    if !apps.blocked.is_empty() {
-        Err("cleanup_failed")
-    } else {
-        Ok(String::new())
-    }
-}
-
-// Own the lease in the process that still runs App code if Manager disconnects.
 // Never unlink a lock file: another process may already be holding the same file.
+/// 由实际执行模块的进程持有会话锁，避免管理端断开后出现第二个运行实例。
 fn claim(root: &Path) -> Result<File, &'static str> {
     let lease = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".plughelm.lock"))
+        .open(root.join(LEASE))
         .map_err(|_| "session_lock")?;
     lease.try_lock().map_err(|e| match e {
         TryLockError::WouldBlock => "already_running",
@@ -135,6 +83,7 @@ fn claim(root: &Path) -> Result<File, &'static str> {
     Ok(lease)
 }
 
+/// 完成握手并处理管理命令，在会话结束时清理已加载的模块。
 fn main() -> io::Result<()> {
     let mut ready = false;
     let root = catalog::root()?;
@@ -155,14 +104,14 @@ fn main() -> io::Result<()> {
                 .iter()
                 .find(|p| p.entry.is_some() && p.id == data)
                 .ok_or("missing")?;
-            INSTANCES.lock().unwrap().start(pkg)
+            instances::start(pkg)
         }
-        LIST => router::list(),
+        LIST => instances::list(),
         ACTION => router::action(data),
         WAIT => router::wait(),
-        EXIT => finish(),
+        EXIT => instances::finish(),
         _ => Err("unsupported"),
     });
-    finish().map_err(io::Error::other)?;
+    instances::finish().map_err(io::Error::other)?;
     result
 }

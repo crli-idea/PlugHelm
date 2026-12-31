@@ -80,6 +80,8 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
         data.append(reply[12:12+n])
         reply=reply[12+n:]
     states={r["id"]:r["status"] for r in json.loads(data[0])}
+    first = next(r for r in json.loads(data[0]) if r["id"] == "test.a")
+    assert first["folder"] == "a" and [g[0] for g in first["groups"]] == ["Team", "Tools"]
     assert states=={"test.a":"ready","test.b":"ready","test.changed":"unsupported","test.incomplete":"missing"},states
     assert {a["id"]:a["metadata"] for a in json.loads(data[0]) if "metadata" in a}=={
         "test.a":{"sample.origin":"a"},"test.b":{"sample.origin":"b"}}
@@ -92,7 +94,9 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     moved=root/"plugins"/"renamed"
     (nested/"a").rename(moved)
     shutil.copytree(moved/"app",nested/"b"/"data"/"app")
-    assert {p["id"]:p["status"] for p in statuses()}==states
+    moved_apps = statuses()
+    assert {p["id"]:p["status"] for p in moved_apps}==states
+    assert next(p["folder"] for p in moved_apps if p["id"]=="test.a")=="renamed"
     duplicate=nested/"copy"
     shutil.copytree(moved/"app",duplicate/"app")
     conflict=[p for p in statuses() if p["id"]=="test.a"]

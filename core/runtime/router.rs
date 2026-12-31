@@ -1,14 +1,14 @@
 //! Public native callback. Tokens identify a live instance, never an App-supplied ID.
-use super::{Entry, invoke};
-use plughelm_protocol::{
-    ACTION, EXIT, LIST, PROBE, Reply,
-    catalog::{self, Package},
+use super::{
+    Entry, Instance,
+    instances::{self, Registry, registry},
+    invoke,
 };
+use plughelm_protocol::{ACTION, EXIT, LIST, PROBE, Reply, catalog::Package, standalone};
 use std::{
-    collections::BTreeMap,
     hash::{BuildHasher, RandomState},
     sync::{
-        Mutex, RwLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -18,6 +18,7 @@ use std::{
 const QUERY: u8 = 9;
 const STOP_INSTANCE: u8 = 12;
 const START_INSTANCE: u8 = 13;
+const SESSION_INFO: u8 = 14;
 
 #[repr(C)]
 struct Query {
@@ -31,30 +32,18 @@ struct Query {
 type Request = unsafe extern "C" fn(u64, u32, *const u8, usize, *mut u8, usize) -> isize;
 #[repr(C)]
 pub struct Context {
-    token: u64,
+    pub token: u64,
     request: Request,
 }
-struct Route {
-    token: u64,
-    entry: Entry,
-    busy: Mutex<()>,
-}
-struct Registry {
-    apps: BTreeMap<String, (Package, Option<Route>)>,
-}
-static LIVE: RwLock<Registry> = RwLock::new(Registry {
-    apps: BTreeMap::new(),
-});
-static EXITING: AtomicBool = AtomicBool::new(false);
-static CLOSED: AtomicBool = AtomicBool::new(false);
-
 impl Context {
+    /// 为新实例生成独立的调用标记并绑定请求回调。
     pub fn new(id: &str) -> Self {
         Self {
             token: RandomState::new().hash_one(id),
             request,
         }
     }
+    /// 通过模块入口传入当前实例的上下文，检查绑定结果。
     pub fn bind(&self, entry: Entry) -> Result<(), &'static str> {
         let rc = unsafe { entry(4, std::ptr::from_ref(self).cast(), size_of::<Self>()) };
         if rc == 0 {
@@ -63,28 +52,10 @@ impl Context {
             Err("context_failed")
         }
     }
-    pub fn publish(self, app: Package, entry: Entry) {
-        let route = Route {
-            token: self.token,
-            entry,
-            busy: Mutex::new(()),
-        };
-        LIVE.write()
-            .unwrap()
-            .apps
-            .insert(app.id.clone(), (app, Some(route)));
-    }
 }
-pub fn failed(app: Package) {
-    LIVE.write()
-        .unwrap()
-        .apps
-        .insert(app.id.clone(), (app, None));
-}
-pub fn close() {
-    CLOSED.store(true, Ordering::Release);
-    LIVE.write().unwrap().apps.clear();
-}
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+/// 短暂等待退出信号，使管理端能定期重新检查会话。
 pub fn wait() -> Reply {
     if !EXITING.load(Ordering::Acquire) {
         std::thread::park_timeout(Duration::from_secs(1));
@@ -97,108 +68,117 @@ pub fn wait() -> Reply {
     .into())
 }
 
-impl Registry {
-    fn route(&self, id: &str) -> Option<(&Package, &Route)> {
-        let (app, route) = self.apps.get(id)?;
-        Some((app, route.as_ref()?))
+/// 解析查询能力名，把请求交给唯一匹配的提供方。
+fn query(data: &str) -> Reply {
+    let name = data.strip_prefix('@').ok_or("invalid_action")?;
+    let route = provider(&*registry()?, |app| app.queries.contains(name))?
+        .1
+        .clone();
+    let _guard = route.busy.try_lock().map_err(|_| "busy")?;
+    let mut bytes = vec![0; 65536];
+    let mut written = usize::MAX;
+    let query = Query {
+        name: name.as_ptr(),
+        length: name.len(),
+        output: bytes.as_mut_ptr(),
+        capacity: bytes.len(),
+        written: &mut written,
+    };
+    let rc = unsafe { (route.entry)(5, std::ptr::from_ref(&query).cast(), size_of::<Query>()) };
+    if rc != 0 || written > bytes.len() {
+        return Err("app_failed");
     }
-    fn list(&self) -> Reply {
-        let root = catalog::root().map_err(|_| "catalog_io")?;
-        catalog::listing(&root, |id| {
-            self.apps
-                .get(id)
-                .map(|(app, route)| (app, if route.is_some() { "ready" } else { "failed" }))
-        })
-    }
-    fn provider(
-        &self,
-        matches: impl Fn(&Package) -> bool,
-    ) -> Result<(&Package, &Route), &'static str> {
-        let mut candidates = self
-            .apps
-            .values()
-            .filter_map(|(p, r)| Some((p, r.as_ref()?)))
-            .filter(|(p, _)| matches(p));
-        let provider = candidates.next().ok_or("unavailable")?;
-        if candidates.next().is_some() {
-            return Err("ambiguous");
-        }
-        Ok(provider)
-    }
-    fn query(&self, data: &str) -> Reply {
-        let name = data.strip_prefix('@').ok_or("invalid_action")?;
-        let (_, route) = self.provider(|app| app.queries.contains(name))?;
-        let _guard = route.busy.try_lock().map_err(|_| "busy")?;
-        let mut bytes = vec![0; 65536];
-        let mut written = usize::MAX;
-        let query = Query {
-            name: name.as_ptr(),
-            length: name.len(),
-            output: bytes.as_mut_ptr(),
-            capacity: bytes.len(),
-            written: &mut written,
-        };
-        let rc = unsafe { (route.entry)(5, std::ptr::from_ref(&query).cast(), size_of::<Query>()) };
-        if rc != 0 || written > bytes.len() {
-            return Err("app_failed");
-        }
-        bytes.truncate(written);
-        String::from_utf8(bytes).map_err(|_| "app_failed")
-    }
+    bytes.truncate(written);
+    String::from_utf8(bytes).map_err(|_| "app_failed")
+}
 
-    fn action(&self, data: &str) -> Reply {
-        let (route, key) = if let Some(cap) = data.strip_prefix('@') {
-            let (app, route) = self.provider(|app| app.provides.contains_key(cap))?;
-            (route, app.provides[cap].as_str())
+/// 在就绪实例中选择唯一提供方，缺失或歧义时返回错误。
+fn provider(
+    apps: &Registry,
+    matches: impl Fn(&Package) -> bool,
+) -> Result<(&Package, &Arc<Instance>), &'static str> {
+    let mut candidates = apps
+        .values()
+        .filter_map(|(p, s)| Some((p, s.active()?)))
+        .filter(|(p, _)| matches(p));
+    let provider = candidates.next().ok_or("unavailable")?;
+    if candidates.next().is_some() {
+        return Err("ambiguous");
+    }
+    Ok(provider)
+}
+
+/// 按能力或实例动作定位目标，持有实例引用并在锁外调用。
+pub fn action(data: &str) -> Reply {
+    let (instance, key) = {
+        let apps = registry()?;
+        if let Some(cap) = data.strip_prefix('@') {
+            let (app, target) = provider(&apps, |p| p.provides.contains_key(cap))?;
+            (target.clone(), app.provides[cap].clone())
         } else {
             let (id, key) = data.split_once('/').ok_or("invalid_action")?;
-            let (target, route) = self.route(id).ok_or("missing")?;
-            if !target.actions.contains_key(key) {
+            let (app, state) = apps.get(id).ok_or("missing")?;
+            let target = state.active().ok_or("missing")?;
+            if !app.actions.contains_key(key) {
                 return Err("invalid_action");
             }
-            (route, key)
-        };
-        let _guard = route.busy.try_lock().map_err(|_| "busy")?;
-        // A synchronous cycle must revisit a busy target; never wait on its lock.
-        invoke(route.entry, 2, key)
-    }
-    fn caller(&self, token: u64) -> Result<&str, &'static str> {
-        self.apps
-            .iter()
-            .find_map(|(id, (_, route))| (route.as_ref()?.token == token).then_some(id.as_str()))
-            .ok_or("stopped")
-    }
+            (target.clone(), key.to_owned())
+        }
+    };
+    let _guard = instance.busy.try_lock().map_err(|_| "busy")?;
+    invoke(instance.entry, 2, &key)
 }
 
-pub fn list() -> Reply {
-    LIVE.try_read().map_err(|_| "busy")?.list()
+/// 验证调用标记并固定调用方的生命周期，防止调用期间被卸载。
+fn pin_caller(token: u64, op: u8, data: &str) -> Result<Arc<Instance>, &'static str> {
+    let apps = registry()?;
+    for (id, (_, state)) in apps.iter() {
+        if let Some(instance) = state.active()
+            && instance.token == token
+        {
+            if matches!(op, STOP_INSTANCE | START_INSTANCE) && id == data {
+                return Err("invalid_action");
+            }
+            return Ok(instance.clone());
+        }
+    }
+    Err("stopped")
 }
 
-// Never unload a DLL from its own callback or while an action is in flight.
-pub fn prepare(token: u64, id: &str, start: bool) -> Reply {
-    let mut live = LIVE.try_write().map_err(|_| "busy")?;
-    if live.caller(token)? == id {
-        return Err("invalid_action");
-    }
-    if !start {
-        live.route(id).ok_or("missing")?;
-        live.apps.remove(id);
-    }
-    Ok(String::new())
+/// 构造当前管理端和运行端的进程信息。
+fn session_info() -> Reply {
+    let manager = std::env::var("PH_MANAGER_PID")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .ok_or("unavailable")?;
+    let info = serde_json::json!({
+        "manager": manager,
+        "runtime": std::process::id(),
+        "standalone": standalone(),
+        "lease": super::LEASE,
+    });
+    Ok(info.to_string())
 }
 
+/// 在调用方有效期间按操作码分派请求。
 fn dispatch(token: u64, op: u8, data: &str) -> Reply {
-    if matches!(op, STOP_INSTANCE | START_INSTANCE) {
-        return super::lifecycle(token, data, op == START_INSTANCE);
-    }
-    let live = LIVE.try_read().map_err(|_| "busy")?;
-    live.caller(token)?;
+    let _pin = pin_caller(token, op, data)?;
     match op {
-        LIST => live.list(),
+        LIST => instances::list(),
         PROBE => Ok(std::process::id().to_string()),
-        QUERY => live.query(data),
-        ACTION => live.action(data),
-        EXIT if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run")) => {
+        SESSION_INFO => session_info(),
+        QUERY => query(data),
+        ACTION => action(data),
+        STOP_INSTANCE => instances::stop(data),
+        START_INSTANCE => {
+            let apps = instances::rescan()?;
+            let pkg = apps.iter().find(|p| p.id == data).ok_or("missing")?;
+            if pkg.entry.is_none() {
+                return Err(pkg.status);
+            }
+            instances::start(pkg)
+        }
+        EXIT if standalone() => {
             EXITING.store(true, Ordering::Release);
             Ok(String::new())
         }
@@ -206,10 +186,7 @@ fn dispatch(token: u64, op: u8, data: &str) -> Reply {
     }
 }
 
-pub fn action(data: &str) -> Reply {
-    LIVE.try_read().map_err(|_| "busy")?.action(data)
-}
-
+/// 校验 ABI 参数和缓冲区容量，将实例请求与回复转换为有界字节串。
 unsafe extern "C" fn request(
     token: u64,
     op: u32,
@@ -218,8 +195,7 @@ unsafe extern "C" fn request(
     output: *mut u8,
     cap: usize,
 ) -> isize {
-    if CLOSED.load(Ordering::Acquire)
-        || len > 65536
+    if len > 65536
         || cap > 65536
         || op > 255
         || (len > 0
@@ -245,6 +221,7 @@ unsafe extern "C" fn request(
         Err("missing" | "unavailable" | "stopped") => return -4,
         Err("app_failed") => return -5,
         Err("catalog_io") => return -6,
+        Err("cleanup_failed") => return -8,
         Err(_) => return -1,
     };
     if !result.is_empty() {

@@ -1,27 +1,20 @@
-// Compiled into the consumer DLL. The v1 binding never crosses DLL boundaries.
-use std::{ptr::null_mut, sync::Mutex};
+use std::ptr::null_mut;
 use windows_sys::Win32::{
     Foundation::*,
-    System::{ApplicationInstallationAndServicing::*, LibraryLoader::*, WindowsProgramming::*},
+    System::{ApplicationInstallationAndServicing::*, WindowsProgramming::*},
     UI::{Controls::*, WindowsAndMessaging::*},
 };
 type Result<T> = std::result::Result<T, &'static str>;
 
 struct Styles(usize, HANDLE);
-/// # Safety
-/// Must run inside the owning DLL.
-unsafe fn module() -> HINSTANCE {
-    let mut dll = null_mut();
-    unsafe {
-        GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            module as *const u16,
-            &mut dll,
-        )
-    };
-    dll
+pub mod window_thread {
+    include!(concat!(env!("OUT_DIR"), "/window_thread.rs"));
 }
+pub use window_thread::wide;
+
 impl Styles {
+    /// 在当前线程激活对话框使用的原生视觉样式。
+    ///
     /// # Safety
     /// Drop on the activating thread after destroying its windows.
     unsafe fn activate() -> Result<Self> {
@@ -29,7 +22,7 @@ impl Styles {
             let spec = ACTCTXW {
                 cbSize: std::mem::size_of::<ACTCTXW>() as u32,
                 dwFlags: ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID,
-                hModule: module(),
+                hModule: window_thread::module().map_err(|_| "module")?,
                 lpResourceName: 2usize as _,
                 ..Default::default()
             };
@@ -52,6 +45,7 @@ impl Styles {
     }
 }
 impl Drop for Styles {
+    /// 撤销激活上下文并释放样式资源。
     fn drop(&mut self) {
         unsafe {
             DeactivateActCtx(0, self.0);
@@ -60,11 +54,7 @@ impl Drop for Styles {
     }
 }
 
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-
-/// Wait for one event at a time so the host queue and background timer stay responsive.
+/// 限时等待一条消息，为调用方处理定时任务留出机会。
 pub fn next_message(wait: std::time::Duration) -> Result<Option<MSG>> {
     let mut msg = MSG::default();
     unsafe {
@@ -85,70 +75,8 @@ pub fn next_message(wait: std::time::Duration) -> Result<Option<MSG>> {
     Ok(None)
 }
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Context {
-    token: u64,
-    request: unsafe extern "C" fn(u64, u32, *const u8, usize, *mut u8, usize) -> isize,
-}
-static BINDING: Mutex<Option<Context>> = Mutex::new(None);
-
-/// # Safety
-/// Forward the v1 callback arguments unchanged, while the input buffer is valid.
-/// The runtime provides the binding before startup and keeps it alive until stop.
-pub unsafe fn entry(
-    op: u32,
-    data: *const u8,
-    len: usize,
-    dispatch: fn(u32, &str) -> Result<()>,
-) -> i32 {
-    std::panic::catch_unwind(|| {
-        if len > 65536 || (len != 0 && data.is_null()) {
-            return 1;
-        }
-        if op == 4 {
-            let mut binding = BINDING.lock().unwrap();
-            if len != std::mem::size_of::<Context>() || binding.is_some() {
-                return 1;
-            }
-            *binding = Some(unsafe { data.cast::<Context>().read_unaligned() });
-            return 0;
-        }
-        let bytes = if len == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(data, len) }
-        };
-        let Ok(text) = std::str::from_utf8(bytes) else {
-            return 1;
-        };
-        let failed = dispatch(op, text).is_err();
-        if op == 3 || (op == 1 && failed) {
-            *BINDING.lock().unwrap() = None;
-        }
-        i32::from(failed)
-    })
-    .unwrap_or(1)
-}
-
-fn default_dpi(ctx: Context) -> Option<i32> {
-    let name = b"@ui.dpi.v1";
-    let mut out = [0; 16];
-    let n = unsafe {
-        (ctx.request)(
-            ctx.token,
-            9,
-            name.as_ptr(),
-            name.len(),
-            out.as_mut_ptr(),
-            out.len(),
-        )
-    };
-    std::str::from_utf8(out.get(..n as usize)?)
-        .ok()?
-        .parse()
-        .ok()
-}
+/// 优先处理缩放快捷键和对话框键盘导航。
+///
 /// # Safety
 /// Only pass messages from this dialog on its owning thread.
 pub unsafe fn input(h: HWND, m: &MSG) -> bool {
@@ -159,41 +87,47 @@ pub struct Dialog {
     _styles: Styles,
 }
 impl Dialog {
+    /// 激活样式并从当前模块的资源创建非模态对话框。
+    ///
     /// # Safety
     /// The procedure must handle this DLL's resource and delegate standard messages
     /// to standard(). GWLP_USERDATA is reserved for the layout until destruction.
     pub unsafe fn new(resource: u16, proc: DLGPROC) -> Result<Self> {
         let styles = unsafe { Styles::activate()? };
         unsafe { InitCommonControls() };
-        let hwnd =
-            unsafe { CreateDialogParamW(module(), resource as usize as _, null_mut(), proc, 0) };
-        if hwnd.is_null() {
-            return Err("dialog");
-        }
+        let hwnd = unsafe { window_thread::create_dialog(null_mut(), resource, proc) }
+            .map_err(|_| "dialog")?;
         Ok(Self {
             hwnd,
             _styles: styles,
         })
     }
+    /// 更新该窗口继承的默认缩放值。
+    pub fn set_default_dpi(&self, value: Option<i32>) {
+        unsafe { resize::set_default(self.hwnd, value) };
+    }
+    /// 显示对话框并将其带到前台。
     pub fn show(&self) {
         unsafe {
             ShowWindow(self.hwnd, SW_RESTORE);
             SetForegroundWindow(self.hwnd);
         }
     }
+    /// 隐藏窗口并保留控件状态，供再次打开时复用。
     pub fn hide(&self) {
         unsafe {
             ShowWindow(self.hwnd, SW_HIDE);
         }
     }
+    /// 查询该对话框当前是否可见。
     pub fn visible(&self) -> bool {
         unsafe { IsWindowVisible(self.hwnd) != 0 }
     }
+    /// 替换指定控件的显示文本。
     pub fn set(&self, id: i32, s: &str) {
-        unsafe {
-            SetDlgItemTextW(self.hwnd, id, wide(s).as_ptr());
-        }
+        window_thread::Controls(self.hwnd).text(id, s);
     }
+    /// 读取指定控件中的当前文本。
     pub fn text(&self, id: i32) -> String {
         unsafe {
             let edit = GetDlgItem(self.hwnd, id);
@@ -204,6 +138,7 @@ impl Dialog {
     }
 }
 impl Drop for Dialog {
+    /// 在样式上下文释放前销毁所属窗口。
     fn drop(&mut self) {
         unsafe {
             DestroyWindow(self.hwnd);
@@ -212,13 +147,16 @@ impl Drop for Dialog {
 }
 /// The owner hides or drops the dialog outside its window procedure, on the creating thread.
 pub const DISMISS: u32 = WM_APP + 0x7f;
+/// The owner supplies its current DPI preference outside the window procedure.
+pub const REFRESH_DPI: u32 = WM_APP + 0x7e;
 
+/// 处理通用缩放和关闭消息，将需要外部状态的操作通知窗口所有者。
+///
 /// # Safety
 /// Only pass messages from the associated Win32 dialog procedure.
 pub unsafe extern "system" fn standard(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> isize {
     if resize::needs_default(m, w) {
-        let binding = *BINDING.lock().unwrap();
-        unsafe { resize::set_default(h, binding.and_then(default_dpi)) };
+        unsafe { PostMessageW(h, REFRESH_DPI, 0, 0) };
     }
     if unsafe { resize::handle(h, m, w, l) } {
         return 1;

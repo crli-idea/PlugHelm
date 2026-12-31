@@ -1,130 +1,83 @@
 mod resize {
     include!(concat!(env!("OUT_DIR"), "/resize.rs"));
 }
-mod session;
 mod settings;
 mod tree;
 mod view;
 
-use session::{LIST, PROBE, Session};
-use std::{
-    os::windows::ffi::OsStrExt,
-    ptr::null_mut,
-    sync::{Mutex, mpsc},
-    thread,
-};
+use plughelm_sdk::Session;
+use std::{os::windows::ffi::OsStrExt, ptr::null_mut, sync::Mutex};
 use windows_sys::Win32::{
     Foundation::*,
-    System::LibraryLoader::*,
     UI::{Controls::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
 
 const CHOOSE: u32 = WM_APP + 1;
 const DONE: u32 = WM_APP + 2;
-const ACTION: u8 = 5;
 const OPEN_SETTINGS: usize = 200;
-type Reply = Result<String, &'static str>;
-
-struct Task {
-    op: u8,
-    data: String,
-    name: String,
-}
-
 const SHOW: u32 = WM_APP + 3;
-const STOP: u32 = WM_APP + 4;
 const DEFAULTS: u32 = WM_APP + 5;
 const SETTINGS: u32 = WM_APP + 6;
 const APPLY: u32 = WM_APP + 7;
-static APP: Mutex<State> = Mutex::new(State {
-    session: None,
-    data: None,
-    ui: None,
-});
-struct State {
-    session: Option<Session>,
-    data: Option<std::path::PathBuf>,
-    ui: Option<(usize, thread::JoinHandle<()>)>,
+pub mod window_thread {
+    include!(concat!(env!("OUT_DIR"), "/window_thread.rs"));
 }
-impl State {
-    fn show(&mut self, message: u32) -> bool {
-        let Some(session) = self.session else {
-            return false;
-        };
-        if self.ui.is_none() {
-            let Some(data) = self.data.clone() else {
-                return false;
-            };
-            let (tx, rx) = mpsc::sync_channel(1);
-            let Ok(worker) = thread::Builder::new().spawn(move || run(session, data, tx)) else {
-                return false;
-            };
-            let Ok(h) = rx.recv() else {
-                let _ = worker.join();
-                return false;
-            };
-            self.ui = Some((h, worker));
-        }
-        self.ui
-            .as_ref()
-            .is_some_and(|(h, _)| unsafe { PostMessageW(*h as HWND, message, 0, 0) != 0 })
-    }
-    fn stop(&mut self) -> bool {
-        self.data = None;
-        self.session = None;
-        let Some((hwnd, worker)) = self.ui.take() else {
-            return true;
-        };
-        unsafe {
-            let popup = GetLastActivePopup(hwnd as HWND);
-            if !popup.is_null() && popup != hwnd as HWND {
-                PostMessageW(popup, WM_CLOSE, 0, 0);
-            }
-            PostMessageW(hwnd as HWND, STOP, 0, 0);
-        }
-        worker.join().is_ok()
-    }
-}
+use plughelm_sdk::Input;
+use window_thread::{Ready, WindowThread, pump};
 
+enum App {
+    Idle,
+    Bound(Session),
+    Running {
+        host: Session,
+        data: std::path::PathBuf,
+        window: Option<WindowThread>,
+    },
+}
+static APP: Mutex<App> = Mutex::new(App::Idle);
+
+/// 处理管理窗口的绑定、启动、显示和停止请求。
+///
 /// # Safety
-/// The host lends the exact v1 context or the UTF-8 input for this call only.
+/// 由 Runtime 提供本次调用有效的 v1 缓冲区；绑定的会话只可用至 STOP。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plughelm_v1(op: u32, data: *const u8, len: usize) -> i32 {
-    let ok = std::panic::catch_unwind(|| {
-        let Ok(mut app) = APP.lock() else {
-            return false;
-        };
-        if len > 65536 || (data.is_null() && len != 0) {
-            return false;
-        }
-        match op {
-            4 if app.session.is_none() && len == size_of::<Session>() => {
-                app.session = Some(unsafe { data.cast::<Session>().read_unaligned() });
+    plughelm_sdk::status(|| {
+        let input = unsafe { Input::decode(op, data, len) }?;
+        let mut app = APP.lock().ok()?;
+        Some(match (input, &mut *app) {
+            (Input::Bind(host), App::Idle) => {
+                *app = App::Bound(host);
                 true
             }
-            1 if app.data.is_none() && app.session.is_some() && len != 0 => {
-                let Ok(path) =
-                    std::str::from_utf8(unsafe { std::slice::from_raw_parts(data, len) })
-                else {
-                    return false;
+            (Input::Start(path), App::Bound(host)) => {
+                *app = App::Running {
+                    host: *host,
+                    data: path.into(),
+                    window: None,
                 };
-                app.data = Some(path.into());
                 true
             }
-            2 if app.data.is_some() && len != 0 => {
-                match unsafe { std::slice::from_raw_parts(data, len) } {
-                    b"show" => app.show(SHOW),
-                    b"settings" => app.show(SETTINGS),
-                    _ => false,
-                }
+            (Input::Action(action), App::Running { host, data, window }) => {
+                let message = match action {
+                    "show" => SHOW,
+                    "settings" => SETTINGS,
+                    _ => return None,
+                };
+                let (host, data) = (*host, data.clone());
+                WindowThread::show(window, message, 0, move |ready| run(host, data, ready))
             }
-            3 if app.data.is_some() => app.stop(),
+            (Input::Stop, App::Running { window, .. }) => {
+                let closed = window.take().is_none_or(WindowThread::close);
+                *app = App::Idle;
+                closed
+            }
             _ => false,
-        }
-    });
-    i32::from(!matches!(ok, Ok(true)))
+        })
+    })
 }
 
+/// 将管理窗口的控件通知转交给所属线程处理。
 unsafe extern "system" fn dialog(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
     unsafe {
         if resize::handle(h, msg, w, l) {
@@ -153,128 +106,74 @@ unsafe extern "system" fn dialog(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isi
             WM_CLOSE => {
                 ShowWindow(h, SW_HIDE);
             }
-            STOP => {
-                DestroyWindow(h);
-            }
-            WM_DESTROY => PostQuitMessage(0),
             _ => return 0,
         }
     }
     1
 }
 
+/// 使用系统默认程序打开安装目录下的应用文件夹。
 fn open_folder() -> std::io::Result<()> {
     let path = std::env::current_exe()?.with_file_name("plugins");
     if !path.is_dir() {
         return Err(std::io::ErrorKind::NotFound.into());
     }
     let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    let opened = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            std::ptr::null(),
-            path.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if opened as isize > 32 {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("open folder"))
+    let none = std::ptr::null();
+    let result =
+        unsafe { ShellExecuteW(null_mut(), none, path.as_ptr(), none, none, SW_SHOWNORMAL) };
+    if result as isize <= 32 {
+        return Err(std::io::Error::other("open folder"));
     }
+    Ok(())
 }
 
-fn run(session: Session, data: std::path::PathBuf, ready: mpsc::SyncSender<usize>) {
-    let (h, instance) = unsafe {
-        use windows_sys::Win32::UI::HiDpi::*;
+/// 识别刷新快捷键 F5 和 Ctrl+R。
+fn refresh_key(key: usize) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F5, VK_R};
+    key == VK_F5 as usize || (key == VK_R as usize && unsafe { GetKeyState(VK_CONTROL as i32) } < 0)
+}
+
+/// 在窗口所属线程创建管理页，处理用户输入和异步结果直至停止。
+fn run(session: Session, data: std::path::PathBuf, ready: Ready) -> std::io::Result<()> {
+    use windows_sys::Win32::UI::HiDpi::*;
+    let h = unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let mut instance = null_mut();
-        if GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            run as *const u16,
-            &mut instance,
-        ) == 0
-        {
-            return;
-        }
         InitCommonControls();
-        let h = CreateDialogParamW(instance, 101usize as _, null_mut(), Some(dialog), 0);
-        if h.is_null() {
-            return;
-        }
+        let h = window_thread::create_dialog(null_mut(), 101, Some(dialog))?;
         resize::remember_dpi(h, data.join("window-dpi"));
-        let icon = LoadIconW(instance, 1usize as _);
-        for kind in [ICON_BIG, ICON_SMALL] {
-            SendMessageW(h, WM_SETICON, kind as usize, icon as isize);
-        }
-        (h, instance)
+        h
     };
-    let mut preferences = settings::Settings::new(h, instance, session);
-    let (send, tasks) = mpsc::channel::<Task>();
-    let (results, receive) = mpsc::channel();
-    let target = h as usize;
-    let worker = thread::spawn(move || {
-        for task in tasks {
-            let reply = session.request(task.op, &task.data);
-            if results.send((task, reply)).is_err() {
-                break;
-            }
-            unsafe { PostMessageW(target as HWND, DONE, 0, 0) };
-        }
-    });
+    let mut preferences = settings::Settings::default();
     let mut page = view::Page::new(h);
-    unsafe {
-        if ready.send(h as usize).is_err() {
-            DestroyWindow(h);
-            return;
-        }
-        drop(ready);
-        let mut m = MSG::default();
-        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-            if preferences.input(&m) || resize::input(h, &m) {
-                continue;
+    let result = unsafe {
+        pump(ready, h, |m| {
+            if preferences.input(m) || resize::input(h, m) {
+                return true;
             }
             match m.message {
-                SETTINGS if m.hwnd == h => preferences.show(),
-                APPLY if m.hwnd == h => preferences.apply(),
-                DEFAULTS if m.hwnd == h => preferences.refresh(),
+                SETTINGS if m.hwnd == h => preferences.show(h, session),
+                APPLY if m.hwnd == h => preferences.apply(h),
+                DEFAULTS if m.hwnd == h => preferences.refresh(h, session),
                 SHOW if m.hwnd == h => {
-                    preferences.refresh();
+                    preferences.refresh(h, session);
                     ShowWindow(h, SW_RESTORE);
                     SetForegroundWindow(h);
                     PostMessageW(h, CHOOSE, 20, 0);
                 }
-                DONE if m.hwnd == h => {
-                    if let Ok((task, result)) = receive.try_recv() {
-                        page.finish(task, result);
-                    }
-                }
-                CHOOSE if m.hwnd == h => {
-                    if let Some(task) = page.choose(m.wParam, m.lParam)
-                        && send.send(task).is_err()
-                    {
-                        break;
-                    }
-                }
-                WM_KEYDOWN
-                    if IsWindowVisible(h) != 0
-                        && (m.wParam == 0x74
-                            || (m.wParam == 0x52
-                                && windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(17)
-                                    < 0)) =>
-                {
+                DONE if m.hwnd == h => page.complete(),
+                CHOOSE if m.hwnd == h => page.submit(session, m.wParam, m.lParam),
+                WM_KEYDOWN if IsWindowVisible(h) != 0 && refresh_key(m.wParam) => {
                     PostMessageW(h, CHOOSE, 20, 0);
                 }
-                _ if IsDialogMessageW(h, &m) == 0 => {
-                    TranslateMessage(&m);
-                    DispatchMessageW(&m);
-                }
-                _ => {}
+                _ => return IsDialogMessageW(h, m) != 0,
             }
-        }
+            true
+        })
+    };
+    drop(page);
+    unsafe {
+        DestroyWindow(h);
     }
-    drop(send);
-    let _ = worker.join();
+    result
 }

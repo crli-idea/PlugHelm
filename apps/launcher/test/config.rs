@@ -1,5 +1,6 @@
 use super::*;
 
+/// 验证保存保留无关字段，并拒绝覆盖外部修改。
 #[test]
 fn edit_and_conflict() {
     let dir = std::env::temp_dir().join(format!("plughelm-config-{}", std::process::id()));

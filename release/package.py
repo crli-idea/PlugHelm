@@ -17,6 +17,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def core_info():
+    return dict(plan["core"], version=plan["version"], platform="windows", arch="x86_64")
+
+
 def apps():
     seen = set()
     for folder, spec in plan["apps"].items():
@@ -32,6 +36,7 @@ def bundle(archive):
         subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                         directory + "/Cargo.toml"], check=True)
     with ZipFile(archive, "x", ZIP_DEFLATED) as z:
+        z.writestr("core.json", json.dumps(core_info()))
         for name in plan.get("binaries", []):
             z.write(build / name, name)
         for path, label in plan["groups"].items():
@@ -61,9 +66,16 @@ def publish(archive, record):
                 for name, data in files.items():
                     package.writestr("app/" + name, data)
                 package.writestr("release.json", index)
-        with ZipFile(out / "PlugHelm-Core-windows-x64.zip", "x", ZIP_DEFLATED) as core:
-            for name in plan["binaries"]:
+        info = core_info()
+        assert json.loads(z.read("core.json")) == info and info["id"] not in catalog
+        names = [*plan["binaries"], "core.json"]
+        info["files"] = {name: sha(z.read(name)) for name in names}
+        index = json.dumps(info, sort_keys=True, separators=(",", ":"))
+        catalog[info["id"]] = {"manifest": index}
+        with ZipFile(out / info["asset"], "x", ZIP_DEFLATED) as core:
+            for name in names:
                 core.writestr(name, z.read(name))
+            core.writestr("release.json", index)
         for recipe in Path("release/collections").glob("*.yml"):
             (out / recipe.name).write_bytes(recipe.read_bytes().replace(b"\r\n", b"\n"))
     (out / "index.json").write_text(json.dumps(catalog, indent=2), encoding="utf8")

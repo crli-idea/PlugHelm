@@ -10,6 +10,7 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const SHUTDOWN: Duration = Duration::from_secs(10);
 pub struct Runtime {
     child: Child,
     sender: Option<mpsc::SyncSender<(u8, String)>>,
@@ -17,12 +18,14 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub fn spawn(root: &Path) -> io::Result<Self> {
+    /// 启动子进程并通过独占管道握手，确认协议可用后才交给会话。
+    pub fn spawn(root: &Path, standalone: bool) -> io::Result<Self> {
         let mut command = Command::new(root.join(format!("plughelm-runtime{EXE_SUFFIX}")));
-        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run")) {
+        if standalone {
             command.arg("--run");
         }
         let mut child = command
+            .env("PH_MANAGER_PID", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -56,6 +59,7 @@ impl Runtime {
         Ok(runtime)
     }
 
+    /// 仅在通道有效且子进程存活时返回其进程号。
     pub fn pid(&mut self) -> Reply {
         if self.sender.is_some() && matches!(self.child.try_wait(), Ok(None)) {
             Ok(self.child.id().to_string())
@@ -64,10 +68,16 @@ impl Runtime {
         }
     }
 
+    /// 发送一次带序号的请求并等待对应回复。
     pub fn call(&mut self, op: u8, payload: &str) -> Reply {
+        self.exchange(op, payload, TIMEOUT)
+    }
+
+    /// 限制往返等待时间；超时后断开连接，防止迟到的回复串入下一次请求。
+    fn exchange(&mut self, op: u8, payload: &str, timeout: Duration) -> Reply {
         let pipe = self.sender.as_ref().ok_or("runtime_unavailable")?;
         if pipe.try_send((op, payload.into())).is_ok()
-            && let Ok(reply) = self.replies.recv_timeout(TIMEOUT)
+            && let Ok(reply) = self.replies.recv_timeout(timeout)
         {
             return reply;
         }
@@ -76,14 +86,17 @@ impl Runtime {
         Err("runtime_unavailable")
     }
 
+    /// 请求正常退出并等待子进程结束，退出和等待共用一个时限。
     pub fn finish(&mut self) -> Reply {
         let pid = self.child.id().to_string();
-        let ack = self.call(EXIT, "");
+        // EXIT reply and process termination share a single deadline.
+        let deadline = Instant::now() + SHUTDOWN;
+        let ack = self.exchange(EXIT, "", SHUTDOWN);
         self.sender.take();
-        let deadline = Instant::now() + TIMEOUT;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
-                return if ack.is_ok() && status.success() {
+                ack?;
+                return if status.success() {
                     Ok(pid)
                 } else {
                     Err("runtime_unavailable")
@@ -91,6 +104,6 @@ impl Runtime {
             }
             thread::sleep(Duration::from_millis(10));
         }
-        Err("runtime_unavailable")
+        Err("shutdown_timeout")
     }
 }

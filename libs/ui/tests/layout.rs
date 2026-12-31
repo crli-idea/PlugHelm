@@ -1,5 +1,6 @@
 use dialog_layout::*;
 
+/// 验证弹性空白和内边距不会破坏工具栏对齐。
 #[test]
 fn grow_spacer_and_insets_keep_the_toolbar_aligned() {
     let bar = || {
@@ -17,6 +18,7 @@ fn grow_spacer_and_insets_keep_the_toolbar_aligned() {
     }
 }
 
+/// 验证不满行网格及像素取整不会引起重叠和漂移。
 #[test]
 fn partial_grid_and_rounding_do_not_overlap_or_drift() {
     for w in 75..130 {
@@ -32,6 +34,7 @@ fn partial_grid_and_rounding_do_not_overlap_or_drift() {
     }
 }
 
+/// 验证不可能的布局在放置控件前被拒绝。
 #[test]
 fn reject_impossible_layouts_before_placing_anything() {
     assert_eq!(column::<()>(5, []).layout(30), Err(Error::Empty));
@@ -54,6 +57,7 @@ mod resources {
     use super::*;
     use win32::{Widget::*, *};
 
+    /// 验证原生控件先于外框输出，下拉框按收起高度参与布局。
     #[test]
     fn native_controls_precede_their_frames_and_use_closed_row_height() {
         let body = tabs(
@@ -87,6 +91,7 @@ mod resources {
         assert!(positions[1][1] - positions[0][1] >= 14);
     }
 
+    /// 验证资源错误时不会生成残缺窗口。
     #[test]
     fn invalid_resources_do_not_generate_partial_windows() {
         let dialog = Dialog::new(6, "Test", 140);
@@ -109,6 +114,7 @@ mod resources {
         );
     }
 
+    /// 验证树伸展时底部按钮仍保持对齐和固定尺寸。
     #[test]
     fn growing_tree_leaves_bottom_buttons_aligned_and_fixed_size() {
         let body = column(
@@ -124,6 +130,7 @@ mod resources {
         assert!(sizing.contains("(2, [110, 84, 50, 16], [1200, 1200, 0, 0])"));
     }
 
+    /// 验证多行反馈可以换行而无需截短内容。
     #[test]
     fn multiline_feedback_can_wrap_without_shortening_the_text() {
         let rc = Dialog::new(3, "Test", 145)
@@ -133,6 +140,7 @@ mod resources {
         assert!(!rc.contains("SS_ENDELLIPSIS"));
     }
 
+    /// 验证文字转义和隐藏属性不会影响相邻控件。
     #[test]
     fn escaped_text_and_visibility_are_scoped_to_their_own_controls() {
         let rc = Dialog::new(3, "Test", 145)
@@ -146,6 +154,7 @@ mod resources {
     }
 }
 
+/// 验证缩放偏好按窗口保存并拒绝过期写入。
 #[cfg(feature = "win32-rc")]
 #[test]
 fn fixed_dpi_is_private_persistent_and_rejects_stale_updates() {
@@ -184,6 +193,7 @@ fn fixed_dpi_is_private_persistent_and_rejects_stale_updates() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+/// 验证编辑控件与只读显示控件保留原生语义。
 #[cfg(feature = "win32-rc")]
 #[test]
 fn editable_and_visual_fields_keep_their_native_semantics() {

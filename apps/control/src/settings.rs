@@ -1,32 +1,22 @@
-use crate::{APPLY, DEFAULTS, Session, resize};
+use crate::{APPLY, DEFAULTS, Session, resize, window_thread};
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
-pub struct Settings {
-    owner: HWND,
-    module: HINSTANCE,
-    session: Session,
-    dialog: HWND,
-}
+#[derive(Default)]
+pub struct Settings(HWND);
 
 impl Settings {
-    pub fn new(owner: HWND, module: HINSTANCE, session: Session) -> Self {
-        Self {
-            owner,
-            module,
-            session,
-            dialog: std::ptr::null_mut(),
-        }
-    }
-
-    pub fn refresh(&self) {
-        let value = self.session.request(9, "@ui.dpi.v1").and_then(|s| {
-            s.parse::<i32>()
-                .ok()
-                .filter(|n| matches!(n, 0 | 48..=960))
-                .ok_or("无效的默认 DPI")
-        });
-        unsafe { resize::set_default(self.owner, value.ok()) };
-        if self.dialog.is_null() {
+    /// 查询默认缩放值并更新管理窗口的缩放偏好。
+    pub fn refresh(&self, owner: HWND, session: Session) {
+        let value = session
+            .request(plughelm_sdk::QUERY, "@ui.dpi.v1")
+            .and_then(|s| {
+                s.parse::<i32>()
+                    .ok()
+                    .filter(|n| matches!(n, 0 | 48..=960))
+                    .ok_or("无效的默认 DPI")
+            });
+        unsafe { resize::set_default(owner, value.ok()) };
+        if self.0.is_null() {
             return;
         }
         let info = match value {
@@ -34,85 +24,65 @@ impl Settings {
             Ok(n) => format!("默认设置：固定为 {n} DPI"),
             Err(e) => format!("默认设置不可用（{e}）。继承时暂时跟随系统。"),
         };
-        let text: Vec<_> = info.encode_utf16().chain([0]).collect();
-        unsafe { SetDlgItemTextW(self.dialog, 42, text.as_ptr()) };
+        window_thread::Controls(self.0).text(42, &info);
     }
 
-    pub fn show(&mut self) {
+    /// 首次打开时创建设置页，再次打开时复用窗口。
+    pub fn show(&mut self, owner: HWND, session: Session) {
         unsafe {
-            if self.dialog.is_null() {
-                self.dialog =
-                    CreateDialogParamW(self.module, 102usize as _, self.owner, Some(dialog), 0);
-                if self.dialog.is_null() {
-                    MessageBoxW(
-                        self.owner,
-                        windows_sys::w!("无法打开管理窗口设置"),
-                        windows_sys::w!("PlugHelm"),
-                        MB_ICONWARNING,
-                    );
-                    return;
-                }
-                for kind in [ICON_SMALL, ICON_BIG] {
-                    let icon = SendMessageW(self.owner, WM_GETICON, kind as usize, 0);
-                    SendMessageW(self.dialog, WM_SETICON, kind as usize, icon);
-                }
+            if self.0.is_null() {
+                let Ok(h) = window_thread::create_dialog(owner, 102, Some(dialog)) else {
+                    return warn(owner, "无法打开管理窗口设置");
+                };
+                self.0 = h;
             }
-            if IsWindowVisible(self.dialog) == 0 {
-                self.refresh();
-                resize::begin_dpi(self.owner, GetDlgItem(self.dialog, 41));
-                ShowWindow(self.dialog, SW_SHOW);
+            if IsWindowVisible(self.0) == 0 {
+                self.refresh(owner, session);
+                resize::begin_dpi(owner, GetDlgItem(self.0, 41));
+                ShowWindow(self.0, SW_SHOW);
             }
-            SetForegroundWindow(self.dialog);
+            SetForegroundWindow(self.0);
         }
     }
 
-    pub fn apply(&self) {
+    /// 保存可见设置页的缩放选择，失败时保留编辑内容。
+    pub fn apply(&self, owner: HWND) {
         unsafe {
-            if IsWindowVisible(self.dialog) == 0 {
-                return;
+            if IsWindowVisible(self.0) != 0 {
+                if let Err(e) = resize::save_dpi(owner, GetDlgItem(self.0, 41)) {
+                    return warn(self.0, &format!("未保存：{e}"));
+                }
+                ShowWindow(self.0, SW_HIDE);
             }
-            if let Err(e) = resize::save_dpi(self.owner, GetDlgItem(self.dialog, 41)) {
-                let text: Vec<_> = format!("未保存：{e}").encode_utf16().chain([0]).collect();
-                MessageBoxW(
-                    self.dialog,
-                    text.as_ptr(),
-                    windows_sys::w!("管理窗口设置"),
-                    MB_ICONWARNING,
-                );
-                return;
-            }
-            ShowWindow(self.dialog, SW_HIDE);
         }
     }
 
+    /// 让可见的设置页优先处理键盘导航。
     pub fn input(&self, msg: &MSG) -> bool {
-        unsafe { IsWindowVisible(self.dialog) != 0 && IsDialogMessageW(self.dialog, msg) != 0 }
+        unsafe { IsWindowVisible(self.0) != 0 && IsDialogMessageW(self.0, msg) != 0 }
     }
 }
 
-// The owner handles persistence on its message loop and destroys its owned dialog on exit.
+/// 在设置页上提示读取或保存错误。
+fn warn(owner: HWND, text: &str) {
+    let title = windows_sys::w!("管理窗口设置");
+    let text = window_thread::wide(text);
+    unsafe { MessageBoxW(owner, text.as_ptr(), title, MB_ICONWARNING) };
+}
+
+/// 处理缩放设置页的确认、取消和关闭消息。
 unsafe extern "system" fn dialog(h: HWND, msg: u32, w: WPARAM, _: LPARAM) -> isize {
     unsafe {
         match msg {
-            WM_INITDIALOG => return 1,
-            WM_ACTIVATE if w & 0xffff != 0 => {
+            WM_ACTIVATE if w as u16 != 0 => {
                 PostMessageW(GetWindow(h, GW_OWNER), DEFAULTS, 0, 0);
-                return 0;
-            }
-            WM_CLOSE => {
-                ShowWindow(h, SW_HIDE);
-            }
-            WM_COMMAND if w == IDCANCEL as usize => {
-                ShowWindow(h, SW_HIDE);
-            }
-            WM_COMMAND if w == IDOK as usize => {
-                PostMessageW(GetWindow(h, GW_OWNER), APPLY, 0, 0);
+                0
             }
             WM_COMMAND if w == 43 => {
                 SendDlgItemMessageW(h, 41, CB_SETCURSEL, 0, 0);
+                1
             }
-            _ => return 0,
+            _ => window_thread::form_message(h, msg, w, APPLY),
         }
     }
-    1
 }

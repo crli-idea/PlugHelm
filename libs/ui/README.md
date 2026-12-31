@@ -12,11 +12,29 @@ pub mod ui {
 }
 ~~~
 
-每个 DLL 单独编译这份适配代码，包含一个 v1 实例的绑定。入口用 ui::entry 分派；绑定只用于授权查询默认 DPI，停止后清理。创建窗口前用 ui::Dialog::new，窗口过程转交未处理消息给 ui::standard，消息泵调用 ui::input。GWLP_USERDATA 由缩放逻辑占用。应用在 UI 线程收到 DISMISS 时隐藏窗口，停止时由相同线程释放 Dialog。创建失败返回错误，不保留窗口或主题上下文。每个构建脚本只调用一次 compile_app；多个窗口和自定义资源仍可用下方的独立生成方式。
+生成的窗口代码只处理窗口，不持有运行器会话，也不提供 `ui::entry`。升级此库的 App 需要在自己的入口接收 v1 上下文并传给业务。需要继承缩放时，在消息循环收到 `ui::REFRESH_DPI` 后由应用查询当前默认值，调用 `dialog.set_default_dpi(value)`，无法获取时传 `None`。保留消息号 `WM_APP + 0x7e` 和 `WM_APP + 0x7f`。
+
+创建窗口前用 ui::Dialog::new，窗口过程转交未处理消息给 ui::standard，消息泵调用 ui::input。GWLP_USERDATA 由缩放逻辑占用。应用在 UI 线程收到 DISMISS 时隐藏窗口，停止时由相同线程释放 Dialog。创建失败返回错误，不保留窗口或主题上下文。每个构建脚本只调用一次 compile_app；多个窗口和自定义资源仍可用下方的独立生成方式。
 
 ~~~powershell
 cargo test --manifest-path libs/ui/examples/native-app/Cargo.toml --locked
 ~~~
+
+## 可选窗口线程
+
+`compile_app` 生成的对话框已提供 `ui::window_thread`，直接使用即可。自定义资源的 `compile_window` 按需引入：
+
+~~~rust
+pub mod window_thread {
+    include!(concat!(env!("OUT_DIR"), "/window_thread.rs"));
+}
+~~~
+
+`create_dialog` 加载调用方 DLL 内的对话框资源和可选图标。附属设置窗口可用 `form_message` 处理关闭、取消和确认，确认只通知所有者，是否保存由 App 决定。布局的 `form_buttons` 接收重置按钮编号及三项文案。
+
+自管窗口和库创建的对话框都可用 `window_thread::Controls(hwnd)` 设置子控件文字、可见性和可用性；调用方负责窗口生命周期。`mouse_point` 将消息中的有符号坐标还原成 POINT，不判断点击目标。控件编号、可用条件及点击逻辑由 App 决定。
+
+托盘用 `WindowThread::spawn`，按需显示的窗口用 `WindowThread::show` 复用同一个线程。创建成功后调用 `pump` 通知就绪，回调返回 true 表示已处理。保留 `WM_APP + 0x7d` 给关闭通知。窗口的普通关闭行为由 App 决定；停止时从其他线程调用 `close` 并等待窗口线程退出。单次后台操作可用 `Task`，完成时通知窗口，取结果或释放任务时等待线程结束。先取消业务操作，再释放任务和窗口。库不接收 Runtime 会话，不解释 App 动作。
 
 ## 已有窗口过程的应用
 
@@ -91,7 +109,7 @@ dialog-layout = { path = "vendor/ui", features = ["win32-rc"] }
 2. 从 `WM_INITDIALOG` 到 `WM_NCDESTROY`，在对话框过程开头调用 `if unsafe { resize::handle(h, msg, w, l) } { return 1; }`。必须使用该窗口的原始参数。销毁时由适配器释放自己创建的字体。
 3. 在窗口线程的 `IsDialogMessageW` 之前调用 `if unsafe { resize::input(h, &msg) } { continue; }`，让焦点位于子控件时 Ctrl+滚轮、Ctrl+加减键和 Ctrl+0 仍交给对话框。
 
-默认只继承应用提供的缩放值。公共窗口处理在 resize::needs_default(msg, w) 为真时查询一次当前默认值，并交给 resize::set_default(h, value)。未绑定或返回值无效时跟随系统，不读写单窗口状态，不需要下拉框。只有确实需要单独设置的布局才在 emit_resizable 前加 .with_dpi_settings()，并自行提供设置入口。启用后，应用创建对话框后调用 `resize::remember_dpi(h, path)` 传入窗口私有状态路径，调用 `resize::set_default(h, value)` 提供当前默认值（缺失或 0 表示系统）。每次打开设置页调用 `resize::begin_dpi(h, combo)` 填充下拉框；仅确认时调用 `resize::save_dpi(h, combo)` 并处理错误。以上接口均在窗口线程调用。`h` 为实际应用缩放的目标窗口，`combo` 为下拉框 HWND，可以来自同线程的独立设置窗口。已有调用方重新生成适配器时须将原先的控件编号改为 `GetDlgItem(设置窗口, 编号)` 返回的句柄。继承使用默认值；显式跟随系统和单独固定的值优先。状态文件缺失或 -1 时继承，0 为跟随系统，48–960 为固定 DPI。状态异常会禁用该控件。库不定位其他窗口的设置、不发起跨应用请求、不修改系统设置。
+默认只继承应用提供的缩放值。自行管理消息的应用在 resize::needs_default(msg, w) 为真时查询一次当前默认值，并交给 resize::set_default(h, value)。未绑定或返回值无效时跟随系统，不读写单窗口状态，不需要下拉框。只有确实需要单独设置的布局才在 emit_resizable 前加 .with_dpi_settings()，并自行提供设置入口。启用后，应用创建对话框后调用 `resize::remember_dpi(h, path)` 传入窗口私有状态路径，调用 `resize::set_default(h, value)` 提供当前默认值（缺失或 0 表示系统）。每次打开设置页调用 `resize::begin_dpi(h, combo)` 填充下拉框；仅确认时调用 `resize::save_dpi(h, combo)` 并处理错误。以上接口均在窗口线程调用。`h` 为实际应用缩放的目标窗口，`combo` 为下拉框 HWND，可以来自同线程的独立设置窗口。已有调用方重新生成适配器时须将原先的控件编号改为 `GetDlgItem(设置窗口, 编号)` 返回的句柄。继承使用默认值；显式跟随系统和单独固定的值优先。状态文件缺失或 -1 时继承，0 为跟随系统，48–960 为固定 DPI。状态异常会禁用该控件。库不定位其他窗口的设置、不发起跨应用请求、不修改系统设置。
 
 窗口以声明尺寸为当前缩放下的最小值。栈的 `grow()` 决定额外空间的分配，未标记的子项保持原尺寸。适配器根据两组排版结果计算各边的伸缩比例，均分时会有像素取整。缩放从 80% 到 180%，每档 10%，受显示器工作区限制。比例按窗口保存在内存中，独立于系统 DPI。匿名文本与组框会从 65534 向下分配内部编号，发生冲突时生成失败。
 

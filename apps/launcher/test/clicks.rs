@@ -1,6 +1,7 @@
 use super::*;
 use Decision::*;
 
+/// 验证单击、双击和中断手势都不会重复触发动作。
 #[test]
 fn only_one_action_per_gesture() {
     let mut c = Clicks::default();

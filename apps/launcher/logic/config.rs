@@ -2,6 +2,7 @@ use serde_yaml_ng::{Mapping, Value};
 use std::{
     fs,
     io::{self, Write},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
 };
 use yaml_edit::YamlFile;
@@ -20,6 +21,7 @@ pub struct Config {
     pub dpi: i32,
 }
 
+/// 读取配置原文，区分文件不存在和读取失败。
 fn read(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -28,17 +30,18 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
+/// 解析 YAML 映射，将空文档视为空配置。
 fn parse(text: &str) -> io::Result<Mapping> {
     serde_yaml_ng::from_str::<Option<Mapping>>(text)
         .map(Option::unwrap_or_default)
         .map_err(io::Error::other)
 }
 
-fn valid_delay(ms: u64) -> bool {
-    ms == 0 || (100..=5000).contains(&ms)
-}
+const DELAY_RANGE: RangeInclusive<i64> = 100..=5000;
+const DPI_RANGE: RangeInclusive<i64> = 48..=960;
 
 impl Config {
+    /// 读取鼠标绑定、判定间隔和默认缩放，保留原文用于保存时比对。
     pub fn load(path: PathBuf) -> io::Result<Self> {
         let source = read(&path)?;
         let doc = parse(source.as_deref().unwrap_or(""))?;
@@ -58,23 +61,14 @@ impl Config {
                 keys[i] = value.into();
             }
         }
-        let delay = match doc.get(DELAY) {
-            None => 0,
-            Some(v) => v
-                .as_u64()
-                .filter(|ms| valid_delay(*ms))
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, DELAY))?
-                as u32,
+        let number = |key: &'static str, range: RangeInclusive<i64>| {
+            let Some(v) = doc.get(key) else { return Ok(0) };
+            v.as_i64()
+                .filter(|n| *n == 0 || range.contains(n))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, key))
         };
-        let dpi = match doc.get(DPI) {
-            None => 0,
-            Some(v) => v
-                .as_i64()
-                .filter(|n| matches!(n, 0 | 48..=960))
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "default_dpi: 0 / 48–960")
-                })? as i32,
-        };
+        let delay = number(DELAY, DELAY_RANGE)? as u32;
+        let dpi = number(DPI, DPI_RANGE)? as i32;
         Ok(Self {
             path,
             source,
@@ -84,11 +78,13 @@ impl Config {
         })
     }
 
+    /// 重新加载成功后才替换内存中的配置。
     pub fn reload(&mut self) -> io::Result<()> {
         *self = Self::load(self.path.clone())?;
         Ok(())
     }
 
+    /// 只改动受管字段并复核解析结果，避免破坏注释和其他设置。
     fn patch(&self, keys: &[String; 3], delay: u32, dpi: i32) -> io::Result<String> {
         let text = self.source.as_deref().unwrap_or("");
         let mut expected = parse(text)?;
@@ -113,18 +109,15 @@ impl Config {
                 }
             }
         }
-        let updated = if doc.is_none() {
-            let sep = if text.is_empty() || text.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            format!(
-                "{text}{sep}{}",
-                serde_yaml_ng::to_string(&expected).map_err(io::Error::other)?
-            )
-        } else {
+        let updated = if doc.is_some() {
             yaml.to_string()
+        } else {
+            let mut updated = text.to_owned();
+            if !text.is_empty() && !text.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str(&serde_yaml_ng::to_string(&expected).map_err(io::Error::other)?);
+            updated
         };
         if parse(&updated)? != expected {
             return Err(io::Error::other("无法无损修改此 YAML，原文件已保留"));
@@ -132,13 +125,14 @@ impl Config {
         Ok(updated)
     }
 
+    /// 校验输入并检查磁盘原文，发现外部修改时拒绝覆盖。
     pub fn save(&mut self, keys: [String; 3], delay: u32, dpi: i32) -> io::Result<()> {
-        if !valid_delay(delay.into()) {
+        if delay != 0 && !DELAY_RANGE.contains(&i64::from(delay)) {
             return Err(io::Error::other(
                 "双击等待请输入 100–5000 毫秒，或填 0 跟随系统。",
             ));
         }
-        if !matches!(dpi, 0 | 48..=960) {
+        if dpi != 0 && !DPI_RANGE.contains(&i64::from(dpi)) {
             return Err(io::Error::other("default_dpi: 0 / 48–960"));
         }
         let text = self.patch(&keys, delay, dpi)?;

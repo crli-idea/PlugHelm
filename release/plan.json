@@ -1,6 +1,11 @@
 {
   "repo": "PlugHelm",
-  "version": "0.4.0",
+  "version": "0.4.1",
+  "core": {
+    "id": "plughelm.core",
+    "source": "github:crli-idea/PlugHelm",
+    "asset": "PlugHelm-Core-windows-x64.zip"
+  },
   "binaries": [
     "plughelm.exe",
     "plughelm-runtime.exe"

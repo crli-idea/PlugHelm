@@ -1,4 +1,6 @@
-use crate::{MENU, OPEN, QUIT, RESTORE, mouse};
+use crate::window_thread::{module, wide};
+use crate::{MENU, OPEN, QUIT, RESTORE};
+use logic::session::Menu;
 use std::{
     io,
     ptr::{null, null_mut},
@@ -7,33 +9,40 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::*,
-        System::LibraryLoader::*,
-        UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            HiDpi::*,
+            Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT},
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::w,
 };
 
+pub const PRESS: u32 = WM_APP + 11;
+pub const SINGLE: u32 = WM_APP + 6;
+pub const DOUBLE: u32 = WM_APP + 7;
+pub const RIGHT: u32 = WM_APP + 8;
 pub const ICON_TIMER: usize = 1;
 const CALLBACK: u32 = WM_APP + 10;
 const ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
+/// 把隐藏窗口收到的系统事件转给入口消息循环。
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let action = match msg {
         CALLBACK if (l as u32 >> 16) == ID => match l as u32 & 0xffff {
-            WM_LBUTTONDOWN => mouse::PRESS,
-            NIN_SELECT => mouse::SINGLE,
-            WM_LBUTTONDBLCLK => mouse::DOUBLE,
+            WM_LBUTTONDOWN => PRESS,
+            NIN_SELECT => SINGLE,
+            WM_LBUTTONDBLCLK => DOUBLE,
             KEY_SELECT => OPEN,
             WM_CONTEXTMENU
-                if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(16) }
-                    < 0
-                    || w as u32 == u32::MAX =>
+                if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 || w as u32 == u32::MAX =>
             {
                 MENU
             }
-            WM_CONTEXTMENU => mouse::RIGHT,
+            WM_CONTEXTMENU => RIGHT,
             _ => return 0,
         },
         WM_CLOSE => QUIT,
@@ -50,6 +59,7 @@ pub struct Tray {
 }
 
 impl Tray {
+    /// 注册窗口类并创建接收通知区域事件的窗口和图标。
     pub fn new() -> io::Result<Self> {
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -111,10 +121,12 @@ impl Tray {
         }
     }
 
+    /// 返回接收通知消息的窗口句柄。
     pub fn handle(&self) -> HWND {
         self.icon.hWnd
     }
 
+    /// 更新或补注册通知图标并设置回调版本，失败时安排重试。
     pub fn register(&self) {
         unsafe {
             let hwnd = self.icon.hWnd;
@@ -128,7 +140,8 @@ impl Tray {
         }
     }
 
-    pub fn menu(&self, pos: usize, enabled: bool, apps: &[crate::session::Menu]) -> Option<String> {
+    /// 在点击位置构造分组菜单，取回所选动作后释放菜单。
+    pub fn menu(&self, pos: usize, enabled: bool, apps: Vec<Menu>) -> Option<String> {
         unsafe {
             let hwnd = self.icon.hWnd;
             let menu = CreatePopupMenu();
@@ -145,42 +158,31 @@ impl Tray {
                     continue;
                 }
                 for (path, label) in actions {
-                    let label: Vec<_> =
-                        label.replace('&', "&&").encode_utf16().chain([0]).collect();
+                    let label = wide(&label.replace('&', "&&"));
                     if AppendMenuW(submenu, MF_STRING, 100 + targets.len(), label.as_ptr()) != 0 {
-                        targets.push(path.clone());
+                        targets.push(path);
                     }
                 }
-                let title: Vec<_> = name.replace('&', "&&").encode_utf16().chain([0]).collect();
+                let title = wide(&name.replace('&', "&&"));
                 if AppendMenuW(menu, MF_POPUP, submenu as usize, title.as_ptr()) == 0 {
                     DestroyMenu(submenu);
                 }
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, MF_STRING, QUIT as usize, w!("退出 PlugHelm"));
-            let mut at = POINT {
-                x: pos as i16 as i32,
-                y: (pos >> 16) as i16 as i32,
-            };
+            let mut at = crate::window_thread::mouse_point(pos);
             if at.x == -1 && at.y == -1 {
                 GetCursorPos(&mut at);
             }
             SetForegroundWindow(hwnd);
-            let command = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RIGHTALIGN,
-                at.x,
-                at.y,
-                0,
-                hwnd,
-                null(),
-            ) as u32;
+            let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RIGHTALIGN;
+            let command = TrackPopupMenu(menu, flags, at.x, at.y, 0, hwnd, null()) as u32;
             DestroyMenu(menu);
             PostMessageW(hwnd, WM_NULL, 0, 0);
             if let Some(index) = command.checked_sub(100)
-                && let Some(target) = targets.get(index as usize)
+                && (index as usize) < targets.len()
             {
-                return Some(target.clone());
+                return Some(targets.swap_remove(index as usize));
             }
             if matches!(command, OPEN | QUIT) {
                 PostMessageW(hwnd, command, 0, 0);
@@ -192,22 +194,8 @@ impl Tray {
     }
 }
 
-pub fn module() -> io::Result<HINSTANCE> {
-    unsafe {
-        let mut h = null_mut();
-        if GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            module as *const u16,
-            &mut h,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(h)
-    }
-}
-
 impl Drop for Tray {
+    /// 撤销通知图标并释放本实例持有的窗口资源。
     fn drop(&mut self) {
         unsafe {
             if !self.icon.hWnd.is_null() {
@@ -219,8 +207,9 @@ impl Drop for Tray {
     }
 }
 
+/// 向用户显示入口操作失败的原因。
 pub fn warn(message: &str) {
-    let text: Vec<_> = message.encode_utf16().chain([0]).collect();
+    let text = wide(message);
     unsafe {
         MessageBoxW(null_mut(), text.as_ptr(), w!("PlugHelm"), MB_ICONWARNING);
     }

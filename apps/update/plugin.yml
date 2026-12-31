@@ -1,8 +1,9 @@
 id: plughelm.update
 name: PlugHelm 更新
-version: "0.1.0"
+version: "0.4.1"
 metadata:
   distribution.source: github:crli-idea/PlugHelm
+  distribution.core: plughelm.core
 platform: windows
 mode: resident
 abi: 1

@@ -1,28 +1,33 @@
+[workspace]
+members = ["logic"]
+default-members = [".", "logic"]
+
 [package]
 name = "plughelm-update"
-version = "0.1.0"
+version = "0.4.1"
 edition = "2024"
 publish = false
 build = "layout.rs"
+
+[features]
+local-fixture = ["logic/local-fixture"]
 
 [build-dependencies]
 dialog-layout = { path = "../../libs/ui", features = ["win32-rc"] }
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [[bin]]
 name = "update-helper"
 path = "src/bin/update-helper.rs"
 
 [dependencies]
+logic = { package = "update-logic", path = "logic" }
+plughelm-sdk = { path = "../../libs/sdk" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml_ng = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls", "system-proxy"] }
-semver = { version = "1", features = ["serde"] }
 sha2 = "0.10"
-zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_LibraryLoader", "Win32_System_ApplicationInstallationAndServicing",

@@ -10,12 +10,13 @@ use plughelm_protocol::{
 use probe::Runtime;
 use std::{io, path::Path};
 
+/// 只在存在有效入口时创建共享 Runtime，逐个启动候选实例。
 fn start(root: &Path, packages: &[Package], standalone: bool) -> io::Result<Option<Runtime>> {
     let mut candidates = packages.iter().filter(|p| p.entry.is_some()).peekable();
     if candidates.peek().is_none() {
         return Ok(None);
     }
-    let mut rt = Runtime::spawn(root)?;
+    let mut rt = Runtime::spawn(root, standalone)?;
     let mut ready = false;
     for app in candidates {
         match rt.call(START, &app.id) {
@@ -34,9 +35,10 @@ fn start(root: &Path, packages: &[Package], standalone: bool) -> io::Result<Opti
     Ok(Some(rt))
 }
 
+/// 从程序目录发现包，按运行模式等待退出或转发请求，最后收回 Runtime。
 fn main() -> io::Result<()> {
     let root = catalog::root()?;
-    let standalone = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run"));
+    let standalone = plughelm_protocol::standalone();
     let packages = catalog::discover_packages(&root).map_err(io::Error::other)?;
     let mut runtime = start(&root, &packages, standalone)?;
     if standalone {
@@ -60,7 +62,7 @@ fn main() -> io::Result<()> {
             }
             PROBE => match runtime.as_mut() {
                 Some(rt) => rt.pid(),
-                None => Runtime::spawn(&root)
+                None => Runtime::spawn(&root, standalone)
                     .map_err(|_| "runtime_unavailable")?
                     .finish(),
             },
@@ -71,7 +73,7 @@ fn main() -> io::Result<()> {
                     return rt.call(LIST, "");
                 }
                 // Without a live Runtime, the launch snapshot is only evidence of a lost session.
-                catalog::listing(&root, |id| {
+                catalog::listing(catalog::discover_packages(&root)?, |id| {
                     packages
                         .iter()
                         .find(|p| p.id == id && p.entry.is_some())

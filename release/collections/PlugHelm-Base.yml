@@ -2,13 +2,17 @@ name: PlugHelm-Base
 sources:
   base:
     repository: crli-idea/PlugHelm
-    tag: v0.1.5
+    tag: v0.4.1
 apps:
 - id: plughelm.control
-  version: 0.3.0
+  version: 0.4.1
   source: base
   path: PlugHelm/control
 - id: plughelm.tray
-  version: 0.3.0
+  version: 0.4.1
   source: base
   path: PlugHelm/launcher
+- id: plughelm.update
+  version: 0.4.1
+  source: base
+  path: PlugHelm/system/update

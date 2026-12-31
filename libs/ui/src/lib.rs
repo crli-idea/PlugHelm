@@ -23,6 +23,7 @@ pub enum Error {
     DuplicateId(u16),
 }
 impl std::fmt::Display for Error {
+    /// 给布局错误附上统一的诊断前缀。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "dialog layout: {self:?}")
     }
@@ -47,6 +48,7 @@ pub struct Node<T> {
     grow: bool,
 }
 impl<T> Node<T> {
+    /// 以节点类型、间距和子项初始化布局节点。
     fn new(kind: Kind<T>, gap: u16, items: impl IntoIterator<Item = Self>) -> Self {
         Self {
             kind,
@@ -56,32 +58,37 @@ impl<T> Node<T> {
             grow: false,
         }
     }
+    /// 创建带最小宽高的叶子控件。
     pub fn item(value: T, width: u16, height: u16) -> Self {
         Self::new(Kind::Item(value), 0, [])
             .width(width)
             .height(height)
     }
+    /// 指定节点的最小宽度。
     pub fn width(mut self, n: u16) -> Self {
         self.min[0] = n;
         self
     }
+    /// 指定节点的最小高度。
     pub fn height(mut self, n: u16) -> Self {
         self.min[1] = n;
         self
     }
-    /// Share leftover room along the enclosing stack's main axis.
+    /// 允许节点分配容器中的剩余空间。
     pub fn grow(mut self) -> Self {
         self.grow = true;
         self
     }
-    /// Insets: left, top, right, bottom. Children precede the frame in hit order.
+    /// 为内容添加四边内缩和可选的外框控件。
     pub fn frame(self, value: Option<T>, insets: [u16; 4]) -> Self {
         Self::new(Kind::Frame(value, insets), 0, [self])
     }
+    /// 为四边添加相同的留白。
     pub fn padding(self, n: u16) -> Self {
         self.frame(None, [n; 4])
     }
 
+    /// 自底向上测量各节点的最小尺寸，拒绝无法容纳的布局。
     fn measure(&mut self) -> Result<(), Error> {
         let n = self.children.len();
         if n == 0 && !matches!(self.kind, Kind::Item(_) | Kind::Space) {
@@ -116,7 +123,7 @@ impl<T> Node<T> {
         Ok(())
     }
 
-    /// Resolve a fixed client width and compute the required client height.
+    /// 在给定宽度下计算总高度和每个控件的矩形。
     pub fn layout(mut self, width: u16) -> Result<(u16, Vec<(T, Rect)>), Error> {
         self.measure()?;
         let height = self.min[1];
@@ -128,6 +135,7 @@ impl<T> Node<T> {
         Ok((height, result))
     }
 
+    /// 按容器规则递归分配位置，将控件及其矩形写入结果。
     fn place(self, pos: [u16; 2], size: [u16; 2], out: &mut Vec<(T, Rect)>) -> Result<(), Error> {
         let rect = Rect {
             x: pos[0],
@@ -177,6 +185,7 @@ impl<T> Node<T> {
     }
 }
 
+/// 用相邻边界之差均分网格空间，避免取整误差累积。
 fn cell(index: usize, count: usize, total: u16, gap: u16) -> (u16, u16) {
     let free = usize::from(total) - (count - 1) * usize::from(gap);
     let left = index * free / count;
@@ -186,6 +195,7 @@ fn cell(index: usize, count: usize, total: u16, gap: u16) -> (u16, u16) {
     )
 }
 
+/// 沿指定轴排列子项，将富余空间分给可伸展的节点。
 fn stack<T>(
     items: Vec<Node<T>>,
     d: usize,
@@ -218,22 +228,27 @@ fn stack<T>(
     Ok(())
 }
 
+/// 将子项按指定间距横向排列。
 pub fn row<T>(gap: u16, items: impl IntoIterator<Item = Node<T>>) -> Node<T> {
     Node::new(Kind::Stack(0), gap, items)
 }
+/// 将子项按指定间距纵向排列。
 pub fn column<T>(gap: u16, items: impl IntoIterator<Item = Node<T>>) -> Node<T> {
     Node::new(Kind::Stack(1), gap, items)
 }
+/// 按列数和间距将子项排入等分网格。
 pub fn grid<T>(columns: u16, gap: u16, items: impl IntoIterator<Item = Node<T>>) -> Node<T> {
     Node::new(Kind::Grid(columns), gap, items)
 }
+/// 创建吸收剩余空间的空白节点。
 pub fn spacer<T>() -> Node<T> {
     Node::new(Kind::Space, 0, []).grow()
 }
-/// Mutually exclusive pages. The caller switches visibility at runtime.
+/// 让互斥页面共用同一区域，由调用方控制可见性。
 pub fn overlay<T>(items: impl IntoIterator<Item = Node<T>>) -> Node<T> {
     Node::new(Kind::Overlay, 0, items)
 }
+/// 为左栏指定宽度，让右栏填充剩余区域。
 pub fn split<T>(width: u16, gap: u16, left: Node<T>, right: Node<T>) -> Node<T> {
     row(gap, [left.width(width), right.grow()])
 }

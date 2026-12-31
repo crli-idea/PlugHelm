@@ -1,11 +1,13 @@
-use crate::session::Trail;
+use crate::window_thread::wide;
 use crate::{CHOOSE, OPEN_SETTINGS};
+use logic::session::Trail;
 use std::collections::BTreeMap;
 use windows_sys::Win32::{
     Foundation::*,
     UI::{Controls::*, Shell::*, WindowsAndMessaging::*},
 };
 
+/// 把树的选择通知转换为管理窗口事件。
 pub unsafe fn notify(h: HWND, l: isize) {
     unsafe {
         let n = &*(l as *const NMHDR);
@@ -17,14 +19,15 @@ pub unsafe fn notify(h: HWND, l: isize) {
                 PostMessageW(h, CHOOSE, 10, 0);
             }
             NM_RETURN => {
-                PostMessageW(h, CHOOSE, OPEN_SETTINGS, Tree::new(n.hwndFrom).current());
+                let selected = SendMessageW(n.hwndFrom, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+                PostMessageW(h, CHOOSE, OPEN_SETTINGS, selected);
             }
             _ => {}
         }
     }
 }
 
-// Use this click's coordinates rather than the global cursor or a stale selection.
+/// 根据本次点击的坐标识别目标，避免双击操作落在旧选中项上。
 unsafe extern "system" fn clicks(
     h: HWND,
     m: u32,
@@ -36,10 +39,7 @@ unsafe extern "system" fn clicks(
     unsafe {
         if m == WM_LBUTTONDBLCLK {
             let mut hit = TVHITTESTINFO {
-                pt: POINT {
-                    x: l as i16 as i32,
-                    y: (l >> 16) as i16 as i32,
-                },
+                pt: crate::window_thread::mouse_point(l as usize),
                 ..Default::default()
             };
             SendMessageW(h, TVM_HITTEST, 0, &mut hit as *mut _ as isize);
@@ -59,34 +59,32 @@ pub struct Tree {
     groups: BTreeMap<Trail, isize>,
 }
 impl Tree {
+    /// 为现有树控件启用双缓冲并安装鼠标处理。
     pub fn attach(h: HWND) -> Self {
         unsafe {
-            SendMessageW(
-                h,
-                TVM_SETEXTENDEDSTYLE,
-                TVS_EX_DOUBLEBUFFER as usize,
-                TVS_EX_DOUBLEBUFFER as isize,
-            );
+            let style = TVS_EX_DOUBLEBUFFER;
+            SendMessageW(h, TVM_SETEXTENDEDSTYLE, style as usize, style as isize);
             assert_ne!(SetWindowSubclass(h, Some(clicks), 1, 0), 0);
         }
-        Self::new(h)
-    }
-    fn new(h: HWND) -> Self {
         Self {
             h,
             apps: BTreeMap::new(),
             groups: BTreeMap::new(),
         }
     }
+    /// 向本树控件同步发送原生消息。
     fn send(&self, msg: u32, w: usize, l: isize) -> isize {
         unsafe { SendMessageW(self.h, msg, w, l) }
     }
+    /// 读取当前焦点所在的树节点句柄。
     pub fn current(&self) -> isize {
         self.send(TVM_GETNEXTITEM, TVGN_CARET as usize, 0)
     }
+    /// 将当前应用节点映射为清单下标，分组节点没有下标。
     pub fn selected(&self) -> Option<usize> {
         self.apps.get(&self.current()).copied()
     }
+    /// 取得当前分组的完整路径，区分不同父级下的同名组。
     pub fn group(&self) -> Option<&Trail> {
         let item = self.current();
         self.groups
@@ -94,8 +92,9 @@ impl Tree {
             .find(|(_, h)| **h == item)
             .map(|(p, _)| p)
     }
+    /// 在指定父节点下插入一行并返回节点句柄。
     fn insert(&self, parent: isize, label: &str) -> isize {
-        let mut text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+        let mut text = wide(label);
         let mut ins = TVINSERTSTRUCTW {
             hParent: parent,
             hInsertAfter: TVI_LAST,
@@ -109,17 +108,15 @@ impl Tree {
         };
         self.send(TVM_INSERTITEMW, 0, &mut ins as *mut _ as isize)
     }
-    pub fn rebuild<'a>(&mut self, rows: impl Iterator<Item = (&'a str, Trail)>, select: usize) {
-        let collapsed: Vec<_> = self
-            .groups
-            .iter()
-            .filter(|(_, h)| {
-                self.send(TVM_GETITEMSTATE, **h as usize, TVIS_EXPANDED as isize)
-                    & TVIS_EXPANDED as isize
-                    == 0
-            })
-            .map(|(p, _)| p.clone())
-            .collect();
+    /// 按分组路径重建树，保留折叠状态并恢复指定应用的选择。
+    pub fn rebuild<'a>(&mut self, rows: impl Iterator<Item = (&'a str, &'a Trail)>, select: usize) {
+        let mut collapsed = std::collections::BTreeSet::new();
+        for (path, &h) in &self.groups {
+            let flag = TVIS_EXPANDED as isize;
+            if self.send(TVM_GETITEMSTATE, h as usize, flag) & flag == 0 {
+                collapsed.insert(path.clone());
+            }
+        }
         let old = self.group().cloned();
         self.send(TVM_DELETEITEM, 0, TVI_ROOT);
         self.apps.clear();

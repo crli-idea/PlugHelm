@@ -19,6 +19,7 @@ struct Scale {
 }
 
 impl Drop for Scale {
+    /// 释放缩放时创建的替代字体，保留窗口原有字体。
     fn drop(&mut self) {
         if !self.font.get().is_null() {
             unsafe { DeleteObject(self.font.get()) };
@@ -26,18 +27,21 @@ impl Drop for Scale {
     }
 }
 
+/// 读取窗口在屏幕坐标中的外框。
 fn bounds(h: HWND) -> RECT {
     let mut r = RECT::default();
     unsafe { GetWindowRect(h, &mut r) };
     r
 }
 
+/// 取得客户区的可用宽度和高度。
 fn client(h: HWND) -> [i32; 2] {
     let mut r = RECT::default();
     unsafe { GetClientRect(h, &mut r) };
     [r.right, r.bottom]
 }
 
+/// 取得窗口所在显示器的可用工作区。
 fn work_area(h: HWND) -> RECT {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -48,6 +52,7 @@ fn work_area(h: HWND) -> RECT {
 }
 
 impl Scale {
+    /// 记录窗口初始布局、字体和缩放基准，绑定到当前窗口。
     fn attach(h: HWND) {
         unsafe {
             let mut original = LOGFONTW::default();
@@ -76,11 +81,13 @@ impl Scale {
         }
     }
 
+    /// 把有效 DPI 和用户缩放比例合并为布局倍率。
     fn factor(&self, dpi: i32, zoom: i32) -> f64 {
         let dpi = self.policy.get().unwrap_or(dpi);
         (dpi * zoom) as f64 / (self.dpi * 100) as f64
     }
 
+    /// 计算当前缩放下容纳控件及非客户区所需的最小窗口尺寸。
     fn minimum(&self, h: HWND, dpi: i32, zoom: i32) -> [i32; 2] {
         let [right, bottom] = self
             .client
@@ -98,25 +105,16 @@ impl Scale {
         [rect.right - rect.left, rect.bottom - rect.top]
     }
 
-    fn resized(&self, h: HWND, restored: bool) {
-        if self.changing.get() {
-            return;
-        }
-        // Only a manual resize changes the reference dimensions. Repeated DPI and
-        // zoom changes must never use the last rounded pixels as the next base.
+    /// 按当前客户区、倍率和伸展规则重新排布控件。
+    fn arrange(&self, h: HWND, restored: bool) {
+        let size = client(h);
+        let scale = self.factor(unsafe { GetDpiForWindow(h) } as i32, self.zoom.get());
+        // Only a manual resize changes the reference dimensions; avoid cumulative rounding.
         if restored {
-            let size = client(h);
-            let scale = self.factor(unsafe { GetDpiForWindow(h) } as i32, self.zoom.get());
             self.extra.set(std::array::from_fn(|i| {
                 (size[i] as f64 / scale - self.client[i] as f64).max(0.0)
             }));
         }
-        self.arrange(h);
-    }
-
-    fn arrange(&self, h: HWND) {
-        let size = client(h);
-        let scale = self.factor(unsafe { GetDpiForWindow(h) } as i32, self.zoom.get());
         let base = self.client.map(|n| n as f64 * scale);
         for &(id, rect, grow) in ITEMS {
             let [x, y, w, hgt] = std::array::from_fn(|i| {
@@ -127,27 +125,24 @@ impl Scale {
             });
             unsafe {
                 let item = GetDlgItem(h, id);
-                SetWindowPos(
-                    item,
-                    null_mut(),
-                    x,
-                    y,
-                    w,
-                    hgt,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
-                );
+                let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+                SetWindowPos(item, null_mut(), x, y, w, hgt, flags);
             }
         }
         unsafe {
-            RedrawWindow(
-                h,
-                std::ptr::null(),
-                null_mut(),
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
-            )
+            let flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+            RedrawWindow(h, std::ptr::null(), null_mut(), flags)
         };
     }
 
+    /// 仅在有效 DPI 改变时重新布局，保留手动缩放比例。
+    fn refresh_dpi(&self, h: HWND, previous: Option<i32>) {
+        if self.policy.get() != previous {
+            self.change(h, self.zoom.get(), bounds(h));
+        }
+    }
+
+    /// 根据新倍率和建议位置调整窗口，使其适合当前工作区。
     fn change(&self, h: HWND, mut zoom: i32, r: RECT) {
         let dpi = unsafe { GetDpiForWindow(h) } as i32;
         if self.changing.get() {
@@ -181,20 +176,14 @@ impl Scale {
                     .map(|n| (n * self.factor(dpi, zoom)).round() as i32);
                 let w = (min[0] + extra[0]).min(width);
                 let ht = (min[1] + extra[1]).min(height);
-                SetWindowPos(
-                    h,
-                    null_mut(),
-                    r.left.clamp(work.left, work.right - w),
-                    r.top.clamp(work.top, work.bottom - ht),
-                    w,
-                    ht,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
+                let x = r.left.clamp(work.left, work.right - w);
+                let y = r.top.clamp(work.top, work.bottom - ht);
+                SetWindowPos(h, null_mut(), x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             for &(id, ..) in ITEMS {
                 SendDlgItemMessageW(h, id, WM_SETFONT, font as usize, 0);
             }
-            self.arrange(h);
+            self.arrange(h, false);
             self.changing.set(false);
             if !old.is_null() {
                 DeleteObject(old);
@@ -203,6 +192,7 @@ impl Scale {
     }
 }
 
+/// 借用窗口绑定的缩放状态，未初始化或已销毁时返回空。
 unsafe fn state(h: HWND) -> Option<Rc<Scale>> {
     unsafe {
         let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Scale;
@@ -215,7 +205,7 @@ unsafe fn state(h: HWND) -> Option<Rc<Scale>> {
     }
 }
 
-// Call only for this dialog. Child controls should not consume Ctrl+wheel.
+/// 在子控件消费消息前识别本窗口的缩放快捷键。
 pub(super) unsafe fn input(h: HWND, m: &MSG) -> bool {
     matches!(m.message, WM_KEYDOWN | WM_MOUSEWHEEL)
         && (m.hwnd == h || unsafe { IsChild(h, m.hwnd) } != 0)
@@ -223,6 +213,7 @@ pub(super) unsafe fn input(h: HWND, m: &MSG) -> bool {
 }
 
 // GWLP_USERDATA is reserved for this module until WM_NCDESTROY.
+/// 处理窗口初始化、缩放和尺寸变化，销毁时移除绑定状态。
 pub(super) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
     if msg == WM_INITDIALOG {
         Scale::attach(h);
@@ -245,7 +236,9 @@ pub(super) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
         let Some(s) = state(h) else { return false };
         let zoom = s.zoom.get();
         match msg {
-            WM_SIZE if w != SIZE_MINIMIZED as usize => s.resized(h, w == SIZE_RESTORED as usize),
+            WM_SIZE if !s.changing.get() && w != SIZE_MINIMIZED as usize => {
+                s.arrange(h, w == SIZE_RESTORED as usize)
+            }
             WM_GETMINMAXINFO if l != 0 => {
                 let [x, y] = s.minimum(h, GetDpiForWindow(h) as i32, zoom);
                 (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x, y };
@@ -274,13 +267,12 @@ pub(super) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
     true
 }
 
+/// 更新继承的 DPI 并按当前策略重新计算布局。
 pub(super) unsafe fn set_default(h: HWND, value: Option<i32>) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
     };
     let old = s.policy.get();
     s.policy.set(value.filter(|n| (48..=960).contains(n)));
-    if old != s.policy.get() {
-        s.change(h, s.zoom.get(), bounds(h));
-    }
+    s.refresh_dpi(h, old);
 }

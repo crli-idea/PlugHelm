@@ -3,6 +3,7 @@ use dialog_layout::{
     win32::{Widget::*, *},
 };
 
+/// 生成管理窗口和缩放设置页的原生资源及布局数据。
 fn main() -> Result<(), dialog_layout::Error> {
     let info = group(
         11,
@@ -70,15 +71,7 @@ fn main() -> Result<(), dialog_layout::Error> {
                 ),
             ),
             label(0, "Ctrl + 滚轮调整大小，Ctrl + 0 恢复默认缩放。"),
-            row(
-                5,
-                [
-                    button(43, "恢复默认").width(56),
-                    spacer(),
-                    widget(DefaultButton, 1, "确定").width(49),
-                    button(2, "取消").width(49),
-                ],
-            ),
+            form_buttons(43, ["恢复默认", "确定", "取消"]),
         ],
     )
     .padding(6);

@@ -15,6 +15,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: rustup component add rust-analyzer rust-src
+      - name: Architecture boundaries and counterexamples
+        shell: bash
+        run: |
+          python -B core/test/test_boundaries.py
+          python -B core/test/boundaries.py
       - name: Prepare
         run: |
           $ref = $env:GITHUB_REF_NAME
@@ -29,6 +35,10 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           rustup update stable --no-self-update
+          if ($LASTEXITCODE) { exit 1 }
+          python -B core/test/compiled.py
+          if ($LASTEXITCODE) { exit 1 }
+          python -B core/test/modules.py
           if ($LASTEXITCODE) { exit 1 }
           python release/package.py $env:VERSION
       - name: Publish

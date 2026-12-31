@@ -1,8 +1,9 @@
 use dialog_layout::{
-    column, overlay, row, spacer,
+    column, overlay, row,
     win32::{Widget::*, *},
 };
 
+/// 生成鼠标动作和缩放设置页的原生资源。
 fn main() -> Result<(), dialog_layout::Error> {
     let gestures = group(
         0,
@@ -40,15 +41,7 @@ fn main() -> Result<(), dialog_layout::Error> {
         label(46, "Shift + 右键可随时打开托盘菜单。").frame(None, [2, 4, 2, 4]),
         field(Paragraph, 48).height(21).hidden(),
     ]);
-    let buttons = row(
-        5,
-        [
-            button(43, "恢复默认").width(56),
-            spacer(),
-            widget(DefaultButton, 1, "确定").width(49),
-            button(2, "取消").width(49),
-        ],
-    );
+    let buttons = form_buttons(43, ["恢复默认", "确定", "取消"]);
     let body = column(2, [gestures, timing, display, hint.grow(), buttons]).padding(6);
     Dialog::new(201, "托盘鼠标设置", 236)
         .font("Microsoft YaHei UI", 9)

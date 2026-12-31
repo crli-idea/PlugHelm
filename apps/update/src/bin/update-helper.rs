@@ -1,11 +1,12 @@
-use plughelm_update::{plan::UpdatePlan, replace};
-use std::{env, process};
+//! This executable must not link the plugin entry, UI or HTTP client.
+#[path = "../replace.rs"]
+mod replace;
+#[path = "../session.rs"]
+mod session;
+#[path = "../../logic/transaction.rs"]
+mod transaction;
 
-fn main() {
-    let mut args = env::args();
-    let _ = args.next();
-    if args.next().as_deref() != Some("--plan") { process::exit(2); }
-    let Some(path) = args.next() else { process::exit(2); };
-    let Ok(plan) = UpdatePlan::read(path.as_ref()) else { process::exit(3); };
-    if replace::replace(&plan).is_err() { process::exit(4); }
+/// 在独立进程中执行一次更新交接，完成后退出。
+fn main() -> std::io::Result<()> {
+    replace::run()
 }

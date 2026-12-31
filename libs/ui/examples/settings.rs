@@ -4,6 +4,7 @@ use dialog_layout::{
     win32::{Widget::*, *},
 };
 
+/// 演示如何组合表单控件并生成设置对话框资源。
 fn main() -> Result<(), dialog_layout::Error> {
     let fields = form(
         48,

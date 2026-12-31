@@ -14,7 +14,12 @@ const LIMIT: usize = 65536;
 
 pub type Reply = Result<String, &'static str>;
 
-// A clean EOF is valid only before the first byte of the next frame.
+/// 识别独立会话的启动参数，确保两个进程采用相同的会话模式。
+pub fn standalone() -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run"))
+}
+
+/// 读取固定长度帧头；只允许在下一帧首字节前正常结束。
 fn header(input: &mut impl Read, id: u32, max: usize) -> io::Result<Option<(u8, usize)>> {
     let mut buf = [0; 12];
     if input.read(&mut buf[..1])? == 0 {
@@ -28,6 +33,7 @@ fn header(input: &mut impl Read, id: u32, max: usize) -> io::Result<Option<(u8, 
     Ok(Some((buf[3], len)))
 }
 
+/// 写出帧头及限长负载，并刷新传输通道。
 fn send(out: &mut impl Write, id: u32, op: u8, body: &[u8]) -> io::Result<()> {
     if body.len() > LIMIT {
         return Err(io::Error::new(InvalidData, "response too large"));
@@ -39,6 +45,7 @@ fn send(out: &mut impl Write, id: u32, op: u8, body: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
+/// 逐帧校验请求并将处理结果编码成对应序号的回复。
 pub fn serve(mut handle: impl FnMut(u8, &str) -> Reply) -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
@@ -65,6 +72,7 @@ pub fn serve(mut handle: impl FnMut(u8, &str) -> Reply) -> io::Result<()> {
     Ok(())
 }
 
+/// 发送请求，复核回复序号和编码并解析协议错误。
 pub fn request(
     input: &mut impl Read,
     out: &mut impl Write,

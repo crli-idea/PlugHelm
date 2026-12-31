@@ -4,9 +4,11 @@ struct WindowDpi {
     preference: std::cell::OnceCell<Dpi>,
 }
 impl WindowDpi {
+    /// 更新继承值，不覆盖窗口自己的缩放设置。
     fn set(&self, value: Option<i32>) {
         self.default.set(value);
     }
+    /// 按窗口偏好决定使用固定值、继承值还是系统缩放。
     fn get(&self) -> Option<i32> {
         self.preference
             .get()
@@ -16,18 +18,18 @@ impl WindowDpi {
 }
 
 // Each owner supplies the private path and a value obtained through its own session.
+/// 绑定私有偏好文件并恢复该窗口上次保存的缩放策略。
 pub(super) unsafe fn remember_dpi(h: HWND, file: PathBuf) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
     };
     if let Ok(pref) = Dpi::load(file) {
         let _ = s.policy.preference.set(pref);
-        if s.policy.get().is_some() {
-            s.change(h, s.zoom.get(), bounds(h));
-        }
+        s.refresh_dpi(h, None);
     }
 }
 
+/// 填充缩放选项并选中当前策略。
 pub(super) unsafe fn begin_dpi(h: HWND, combo: HWND) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
@@ -60,6 +62,7 @@ pub(super) unsafe fn begin_dpi(h: HWND, combo: HWND) {
     }
 }
 
+/// 保存下拉框中的选择，成功后将新策略应用到窗口。
 pub(super) unsafe fn save_dpi(h: HWND, combo: HWND) -> io::Result<()> {
     let Some(s) = (unsafe { state(h) }) else {
         return Err(io::Error::other("窗口已关闭"));
@@ -76,8 +79,6 @@ pub(super) unsafe fn save_dpi(h: HWND, combo: HWND) -> io::Result<()> {
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
     pref.save(next)?;
-    if old != s.policy.get() {
-        s.change(h, s.zoom.get(), bounds(h));
-    }
+    s.refresh_dpi(h, old);
     Ok(())
 }

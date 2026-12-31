@@ -65,7 +65,12 @@ def check_hits(*ids):
             r=w.RECT()
             assert u.GetWindowRect(child(i),c.byref(r))
             at=w.POINT((r.left+r.right)//2,(r.top+r.bottom)//2)
-            assert u.WindowFromPoint(at)==child(i).value, ("obstructed control",i)
+            # Z order and the first composited frame may settle after SetWindowPos.
+            expected = child(i).value
+            try:
+                wait(lambda: u.WindowFromPoint(at) == expected, 1)
+            except AssertionError as error:
+                raise AssertionError(("obstructed control", i, expected, u.WindowFromPoint(at))) from error
     finally:
         u.SetWindowPos(main,c.c_void_p(-2),0,0,0,0,19)
 

@@ -92,6 +92,10 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
     if(IS("direct"))return !check("one.renderer/mark");
     if(IS("canread")){
         uint8_t response[8192]={0};
+        if(host.call(host.token,14,NULL,0,response,sizeof(response)-1)<=0)return 1;
+        if(!strstr((char*)response,"manager")||!strstr((char*)response,"runtime")||
+           !strstr((char*)response,".plughelm.lock")||!strstr((char*)response,"false"))return 1;
+        memset(response,0,sizeof response);
         if(host.call(host.token,1,NULL,0,response,sizeof(response)-1)<=0)return 1;
         if(!strstr((char*)response,"fixture.client")||!strstr((char*)response,"DIRECT"))return 1;
         if(host.call(host.token,4,NULL,0,NULL,0)>=0)return 1;

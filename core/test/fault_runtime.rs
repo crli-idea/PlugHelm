@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+/// 模拟协议或退出异常的运行端，验证管理端的失败处理。
 fn main() {
     let mut frame = [0; 12];
     std::io::stdin().read_exact(&mut frame).unwrap();

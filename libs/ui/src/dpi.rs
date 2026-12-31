@@ -8,6 +8,7 @@ pub enum Policy {
 }
 
 impl Policy {
+    /// 将窗口缩放策略与继承值合并，未指定时交给系统。
     pub fn resolve(self, default: Option<i32>) -> Option<i32> {
         match self {
             Self::Inherit => default.filter(|dpi| (48..=960).contains(dpi)),
@@ -24,6 +25,7 @@ pub struct Dpi {
 }
 
 impl Dpi {
+    /// 从窗口的私有文件读取偏好并保留原始状态。
     pub fn load(file: PathBuf) -> io::Result<Self> {
         let mode = match fs::read_to_string(&file) {
             Ok(text) => match text.trim().parse::<i32>() {
@@ -46,10 +48,12 @@ impl Dpi {
         })
     }
 
+    /// 返回窗口当前保存的缩放策略。
     pub fn mode(&self) -> Policy {
         self.mode.get()
     }
 
+    /// 保存新策略前复核原始状态，拒绝覆盖并发修改。
     pub fn save(&self, next: Policy) -> io::Result<()> {
         let value = match next {
             Policy::Inherit => -1,

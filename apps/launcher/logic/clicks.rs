@@ -16,11 +16,13 @@ pub enum Decision {
 }
 
 impl Clicks {
+    /// 记录本次按下时间并清除上一手势的抑制状态。
     pub fn press(&mut self, now: Instant) {
         self.pressed = Some(now);
         self.suppress = None;
     }
 
+    /// 根据按下时间和双击设置决定立即执行、延迟单击或忽略本次释放。
     pub fn release(
         &mut self,
         now: Instant,
@@ -48,10 +50,12 @@ impl Clicks {
         Decision::Wait(remaining)
     }
 
+    /// 等待到期后取走待执行的单击，防止重复派发。
     pub fn expire(&mut self) -> Option<usize> {
         self.pending.take()
     }
 
+    /// 中断单击等待并处理双击带来的后续释放，保证一次手势只触发一个动作。
     pub fn interrupt(&mut self, now: Instant, double: bool, system: u32) -> Option<usize> {
         self.pressed = None;
         let pending = self.pending.take();
