@@ -1,7 +1,6 @@
 name: Windows release
 on:
   push:
-    branches: [main]
     tags: ['v*']
 permissions:
   contents: write

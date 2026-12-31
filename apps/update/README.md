@@ -15,3 +15,5 @@ update 是独立 App，Core 不访问网络、不下载、不安装，也不认�
     └─ temp/
 
 当前版本先完成停止、超时、明确的强制退出、备份、替换和回滚后端；GitHub Release 查询和原生列表界面接在这个状态机上，不进入 Core。
+
+来源使用插件清单中的 metadata.distribution.source。界面中的安装操作接收来源标识并从 GitHub Releases 读取 release.json，用户不必手工输入 ZIP 地址。更新比较清单版本和 release.json 版本；卸载只删除插件 app/ 和空的插件目录，保留插件自己的 data/、config.yml 和日志。

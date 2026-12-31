@@ -3,6 +3,10 @@ name = "plughelm-update"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = "layout.rs"
+
+[build-dependencies]
+dialog-layout = { path = "../../libs/ui", features = ["win32-rc"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -15,7 +19,14 @@ path = "src/bin/update-helper.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls", "system-proxy"] }
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_LibraryLoader", "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_WindowsProgramming", "Win32_UI_HiDpi", "Win32_Graphics_Gdi"] }
 
 [profile.release]
 strip = true
