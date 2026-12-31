@@ -1,7 +1,7 @@
 //! Commands and valid selections. No HWNDs, control numbers or message loop.
 use crate::Result;
 use crate::{
-    catalog::{Catalog, Installed},
+    catalog::{Catalog, Installed, matches},
     install::{Storage, activate},
     package, plan,
     remote::{Candidate, Source},
@@ -103,8 +103,15 @@ impl Service {
             return Ok(done.join("；"));
         };
         let stage = |c: &Candidate, path: &Path| self.stage(c, path);
-        plan::restart(session, system, &self.catalog, &self.storage, stage)
-            .map_err(|e| format!("{e}；{}", done.join("；")).into())
+        plan::restart(
+            session,
+            system,
+            &self.catalog,
+            &self.storage,
+            &self.stop,
+            stage,
+        )
+        .map_err(|e| format!("{e}；{}", done.join("；")).into())
     }
 
     /// 将候选包下载并展开到独立暂存目录。
@@ -126,14 +133,12 @@ impl Service {
         if self.catalog.restart_required(id) || next.is_some_and(|c| c.info.core()) {
             return Err("系统组件只能通过更新操作替换".into());
         }
-        let current = Catalog::list(self.catalog.host)?
+        let current = Installed::list(self.catalog.host)?
             .into_iter()
             .find(|app| app.id == id);
         let dest = match (change, &current) {
             (Install(c), None) => self.storage.destination(c)?,
-            (Upgrade(c), Some(a)) if a.status == "ready" && a.matches(c) => {
-                self.storage.location(a)?
-            }
+            (Upgrade(c), Some(a)) if matches(a, c) => self.storage.location(a)?,
             (Remove(_), Some(a)) if a.status == "ready" => {
                 let path = self.storage.location(a)?;
                 self.storage.remember(a, &path)?;

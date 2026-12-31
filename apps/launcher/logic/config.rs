@@ -1,7 +1,6 @@
 use serde_yaml_ng::{Mapping, Value};
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
@@ -125,8 +124,27 @@ impl Config {
         Ok(updated)
     }
 
-    /// 校验输入并检查磁盘原文，发现外部修改时拒绝覆盖。
-    pub fn save(&mut self, keys: [String; 3], delay: u32, dpi: i32) -> io::Result<()> {
+    /// 固定时沿用已保存的 DPI，首次固定取当前屏幕值；取消固定后跟随系统。
+    pub fn apply(
+        &mut self,
+        keys: [String; 3],
+        delay: u32,
+        fixed: bool,
+        screen: i32,
+    ) -> io::Result<bool> {
+        let dpi = match (fixed, self.dpi) {
+            (false, _) => 0,
+            (true, 0) => screen,
+            (true, saved) => saved,
+        };
+        self.save(keys, delay, dpi)
+    }
+
+    /// 无改动时跳过写入；保存前校验输入和磁盘原文，返回是否实际写入。
+    fn save(&mut self, keys: [String; 3], delay: u32, dpi: i32) -> io::Result<bool> {
+        if self.keys == keys && self.delay == delay && self.dpi == dpi {
+            return Ok(false);
+        }
         if delay != 0 && !DELAY_RANGE.contains(&i64::from(delay)) {
             return Err(io::Error::other(
                 "双击等待请输入 100–5000 毫秒，或填 0 跟随系统。",
@@ -136,30 +154,19 @@ impl Config {
             return Err(io::Error::other("default_dpi: 0 / 48–960"));
         }
         let text = self.patch(&keys, delay, dpi)?;
-        let temp = self
-            .path
-            .with_extension(format!("{}.pending", std::process::id()));
-        let mut out = fs::File::create_new(&temp)?;
-        let result = (|| {
-            out.write_all(text.as_bytes())?;
-            out.sync_all()?;
-            drop(out);
+        plughelm_storage::replace(&self.path, text.as_bytes(), || {
             if read(&self.path)? != self.source {
                 return Err(io::Error::other(
                     "配置已被修改。请取消并重新打开设置，原文件未覆盖。",
                 ));
             }
-            fs::rename(&temp, &self.path)
-        })();
-        if let Err(e) = result {
-            let _ = fs::remove_file(temp);
-            return Err(e);
-        }
+            Ok(())
+        })?;
         self.source = Some(text);
         self.keys = keys;
         self.delay = delay;
         self.dpi = dpi;
-        Ok(())
+        Ok(true)
     }
 }
 

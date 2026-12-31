@@ -34,11 +34,11 @@ replace.rs 只负责助手执行的一次替换：校验目标、取得会话锁
 
 系统组件可单独更新，也可以合并为一次重启。Core 版本取自发行包根目录的 core.json；没有该文件时显示“版本未知”，允许从更新器清单指定的来源选取版本。Core 标识来自 distribution.core。Core 的 ZIP 包含 Manager、Runtime、core.json 和 release.json。更新器包中必须同时提供 DLL 和 update-helper.exe。
 
-“全部更新”先逐个热更新普通插件，失败时停止，已成功的普通插件不回滚。随后将 Core 和更新器作为一组处理。仅支持 --run 会话，更新助手从临时目录启动，先获取发起请求的两个进程句柄并复核文件，随后请求正常退出。等待超时不替换占用中的文件。助手取得会话锁后备份、替换，先在隔离目录中用公开 LIST 验证 Core 和更新器，再启动完整会话检查此前运行的插件及其版本。启动失败且会话已停止时回滚；仍有占用时保留备份。结果写入临时目录的 update-state，并在“已安装”页面提示。
+“全部更新”先逐个热更新普通插件，失败时停止，已成功的普通插件不回滚。随后将 Core 和更新器作为一组处理。仅支持独立常驻会话（无参数启动或 `--run`），更新助手从临时目录启动，先获取发起请求的两个进程句柄并复核文件，收到就绪确认后才请求正常退出。写入计划和等助手确认共用 5 秒；超时或取消时只终止并回收本次尚未放行的临时助手，不替换文件。等待超时不替换占用中的文件。助手取得会话锁后备份、替换，先在隔离目录中用公开 LIST 验证 Core 和更新器，再启动完整会话检查此前运行的插件及其版本。启动失败且会话已停止时回滚；仍有占用时保留备份。结果写入临时目录的 update-state，并在“已安装”页面提示。
 
 ## 验证
 
 - cargo test --manifest-path apps/update/Cargo.toml --workspace --frozen
 - cargo clippy --manifest-path apps/update/Cargo.toml --workspace --frozen --all-targets -- -D warnings
 - Windows 联网集成测试：`python -B apps/update/test/github.py <构建输出目录>`。目录需有 Manager、Runtime 和 plughelm_update.dll。测试在隔离目录中操作真实窗口，下载并运行 NetDesk 预发布的 demo.echo 0.1.1 和 0.1.2，验证版本动作、卸载、数据保留及退出。
-- Windows 系统更新：`python -B apps/update/test/system.py <构建输出目录> <本地打包目录>`。发起测试的 DLL 用非默认 local-fixture 特性读取隔离发行目录，测试不改写源码，待安装发行包与助手按原样运行。先用 GCC 编译的 host.c 验证未绑定启动、重复绑定、错误输入、无窗口启停和同一 DLL 重新绑定，再验证单项更新、一起更新、嵌套重装、损坏 DLL 与完整会话未就绪时的回滚、临时目录回收和重启后窗口。
+- Windows 系统更新：`python -B apps/update/test/system.py <构建输出目录> <本地打包目录>`。发起测试的 DLL 用非默认 local-fixture 特性读取隔离发行目录，测试不改写源码，待安装发行包与助手按原样运行。先用 GCC 编译的 host.c 验证未绑定启动、重复绑定、错误输入、无窗口启停和同一 DLL 重新绑定，再验证助手挂起超时、挂起期间退出、单项更新、一起更新、嵌套重装、损坏 DLL 与完整会话未就绪时的回滚、临时目录回收和重启后窗口。

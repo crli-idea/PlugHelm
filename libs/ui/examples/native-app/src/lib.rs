@@ -73,3 +73,7 @@ fn lazy_thread_reuses_window_and_joins_before_returning() {
     assert!(slot.unwrap().close());
     assert_eq!(unsafe { IsWindow(h as _) }, 0);
 }
+
+#[cfg(test)]
+#[path = "../test/tasks.rs"]
+mod tasks;

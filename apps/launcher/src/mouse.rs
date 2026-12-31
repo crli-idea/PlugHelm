@@ -1,7 +1,5 @@
+use crate::native::{self, resize};
 use crate::window_thread::wide;
-mod resize {
-    include!(concat!(env!("OUT_DIR"), "/resize.rs"));
-}
 use crate::{
     shell::{self, DOUBLE, PRESS, RIGHT, SINGLE},
     window_thread,
@@ -9,7 +7,7 @@ use crate::{
 use logic::{
     clicks::{Clicks, Decision},
     config::{Config, DEFAULTS},
-    session::Menu,
+    session::App,
 };
 use std::{io, path::PathBuf, ptr::null_mut, time::Instant};
 use windows_sys::Win32::{
@@ -115,13 +113,14 @@ impl Mouse {
     }
 
     /// 用最新菜单填充下拉框，并保留下标对应的动作键。
-    fn populate(&mut self, menus: Vec<Menu>) {
+    fn populate(&mut self, menus: Vec<App>) {
         let h = self.dialog;
-        self.choices.clear();
+        let choices = &mut self.choices;
+        choices.clear();
         for id in 40..=42 {
             unsafe { SendDlgItemMessageW(h, id, CB_RESETCONTENT, 0, 0) };
         }
-        // Unsorted combos share indices. Only double-click has the final "same" row.
+        // 三个下拉框共用下标，只有双击多出末尾的“跟随单击”。
         let add = |keys: &mut Vec<String>, key: String, label: &str| {
             let text = wide(label);
             for id in 40..=42 {
@@ -131,41 +130,44 @@ impl Mouse {
             }
             keys.push(key);
         };
-        add(&mut self.choices, "open".into(), "打开管理界面");
-        add(&mut self.choices, "menu".into(), "显示托盘菜单");
-        add(&mut self.choices, "none".into(), "不执行操作");
-        for (app, actions) in menus {
-            for (key, label) in actions {
-                add(&mut self.choices, key, &format!("{app}  ·  {label}"));
+        add(choices, "open".into(), "打开管理界面");
+        add(choices, "menu".into(), "显示托盘菜单");
+        add(choices, "none".into(), "不执行操作");
+        for app in menus {
+            for (key, label) in &app.actions {
+                add(
+                    choices,
+                    app.route(key),
+                    &format!("{}  ·  {label}", app.name),
+                );
             }
         }
         for key in &self.config.keys {
-            if key != "same" && !self.choices.contains(key) {
-                add(&mut self.choices, key.clone(), &format!("不可用：{key}"));
+            if key != "same" && !choices.contains(key) {
+                add(choices, key.clone(), &format!("不可用：{key}"));
             }
         }
-        add(&mut self.choices, "same".into(), "跟随单击（单击立即响应）");
+        add(choices, "same".into(), "跟随单击（单击立即响应）");
         self.select(self.config.keys.each_ref().map(String::as_str));
     }
 
     /// 打开或激活鼠标设置页，避免覆盖正在编辑的选项。
-    pub fn settings(&mut self, h: HWND, menus: Vec<Menu>) {
+    pub fn settings(&mut self, h: HWND, menus: Vec<App>) {
         unsafe {
-            if IsWindowVisible(self.dialog) != 0 {
-                SetForegroundWindow(self.dialog);
-                return;
-            }
-            if let Err(e) = self.config.reload() {
-                shell::warn(&format!("无法读取 config.yml：{e}"));
-                return;
-            }
+            let prepare = || {
+                self.config
+                    .reload()
+                    .map_err(|e| io::Error::other(format!("无法读取 config.yml：{e}")))
+            };
+            let dlg = match window_thread::open_form(self.dialog, h, 201, Some(dialog), prepare) {
+                Ok(Some(dlg)) => dlg,
+                Ok(None) => return,
+                Err(e) => return shell::warn(&e.to_string()),
+            };
             if self.dialog.is_null() {
-                let Ok(dlg) = window_thread::create_dialog(h, 201, Some(dialog)) else {
-                    return shell::warn("无法打开鼠标设置");
-                };
-                self.dialog = dlg;
-                resize::remember_dpi(self.dialog, self.dpi_file.clone());
+                resize::remember_dpi(dlg, self.dpi_file.clone());
             }
+            self.dialog = dlg;
             resize::set_default(self.dialog, Some(self.config.dpi));
             resize::begin_dpi(self.dialog, GetDlgItem(self.dialog, 49));
             let caption = if self.config.dpi == 0 {
@@ -179,16 +181,12 @@ impl Mouse {
             self.feedback(None);
             self.populate(menus);
             SetDlgItemInt(self.dialog, 44, self.config.delay, 0);
-            ShowWindow(self.dialog, SW_SHOW);
-            SetForegroundWindow(self.dialog);
+            window_thread::Controls(dlg).present(SW_SHOW);
         }
     }
     /// 把对话框键盘消息交给可见的设置窗口。
     pub fn handle(&self, msg: &MSG) -> bool {
-        unsafe {
-            IsWindowVisible(self.dialog) != 0
-                && (resize::input(self.dialog, msg) || IsDialogMessageW(self.dialog, msg) != 0)
-        }
+        unsafe { IsWindowVisible(self.dialog) != 0 && native::input(self.dialog, msg) }
     }
     /// 读取并校验编辑值，保存成功后关闭设置页，失败时显示原因。
     pub fn apply(&mut self) {
@@ -206,32 +204,22 @@ impl Mouse {
         let mut ok = 0;
         let delay = unsafe { GetDlgItemInt(h, 44, &mut ok, 0) };
         if ok == 0 {
-            self.feedback(Some("双击间隔必须为整数。"));
-            return;
+            return self.feedback(Some("双击间隔必须为整数。"));
         }
-        let dpi = if unsafe { SendDlgItemMessageW(h, 50, BM_GETCHECK, 0, 0) } == 0 {
-            0
-        } else if self.config.dpi > 0 {
-            self.config.dpi
-        } else {
-            unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(h) as i32 }
+        let fixed = unsafe { SendDlgItemMessageW(h, 50, BM_GETCHECK, 0, 0) } != 0;
+        let screen = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(h) } as i32;
+        let edited = match self.config.apply(keys, delay, fixed, screen) {
+            Ok(edited) => edited,
+            Err(e) => return self.feedback(Some(&format!("未保存：{e}"))),
         };
-        let edited =
-            self.config.keys != keys || self.config.delay != delay || self.config.dpi != dpi;
-        if edited && let Err(e) = self.config.save(keys, delay, dpi) {
-            self.feedback(Some(&format!("未保存：{e}")));
-            return;
-        }
         let result = unsafe { resize::save_dpi(h, GetDlgItem(h, 49)) };
-        unsafe { resize::set_default(h, Some(dpi)) };
+        unsafe { resize::set_default(h, Some(self.config.dpi)) };
         if let Err(e) = result {
-            let saved = if edited {
-                "默认设置已保存，"
-            } else {
-                ""
+            let reason = match edited {
+                true => "默认设置已保存，本窗口 DPI 未保存",
+                false => "本窗口 DPI 未保存",
             };
-            self.feedback(Some(&format!("{saved}本窗口 DPI 未保存：{e}")));
-            return;
+            return self.feedback(Some(&format!("{reason}：{e}")));
         }
         unsafe {
             ShowWindow(h, SW_HIDE);

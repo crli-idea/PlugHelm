@@ -15,34 +15,48 @@ use std::{
 
 // The table owns each module. A temporary Arc pins a caller or target until its call returns.
 pub(super) enum State {
-    Ready(Arc<Instance>),
+    Running {
+        instance: Arc<Instance>,
+        routed: bool,
+    },
     Changing,
     Stopped,
     Failed,
-    Quarantined { _pinned: Arc<Instance> },
+    Quarantined {
+        _pinned: Arc<Instance>,
+    },
 }
 impl State {
     /// 把内部生命周期状态映射为可对外报告的状态。
     fn status(&self) -> &'static str {
         match self {
-            Self::Ready(_) => "ready",
+            Self::Running { .. } => "ready",
             Self::Changing => "busy",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
             Self::Quarantined { .. } => "cleanup_failed",
         }
     }
-    /// 仅在实例就绪时借出其共享引用。
+    /// 路由只借出最近一次成功列举后仍有唯一、相符清单的实例。
     pub(super) fn active(&self) -> Option<&Arc<Instance>> {
-        if let Self::Ready(instance) = self {
-            Some(instance)
-        } else {
-            None
+        match self {
+            Self::Running {
+                instance,
+                routed: true,
+            } => Some(instance),
+            _ => None,
+        }
+    }
+    /// 暂停路由不等于卸载，停止和退出仍须等待在途调用并回收模块。
+    pub(super) fn loaded(&self) -> Option<&Arc<Instance>> {
+        match self {
+            Self::Running { instance, .. } => Some(instance),
+            _ => None,
         }
     }
     /// 判断实例是否在变更中，或仍有调用持有模块引用。
     fn busy(&self) -> bool {
-        matches!(self, Self::Changing) || self.active().is_some_and(|p| Arc::strong_count(p) != 1)
+        matches!(self, Self::Changing) || self.loaded().is_some_and(|p| Arc::strong_count(p) != 1)
     }
 }
 
@@ -66,7 +80,7 @@ pub fn start(pkg: &Package) -> Reply {
         let mut apps = registry()?;
         match apps.get(&pkg.id).map(|(_, state)| state) {
             Some(State::Quarantined { .. }) => return Err("cleanup_failed"),
-            Some(State::Ready(_)) => return Err("already_running"),
+            Some(State::Running { .. }) => return Err("already_running"),
             Some(State::Changing) => return Err("busy"),
             _ => {}
         }
@@ -74,7 +88,13 @@ pub fn start(pkg: &Package) -> Reply {
     }
     // Loading, invoking and unloading native code must happen outside the table lock.
     let (state, result) = match Instance::start(pkg) {
-        Ok(instance) => (State::Ready(Arc::new(instance)), Ok(String::new())),
+        Ok(instance) => (
+            State::Running {
+                instance: Arc::new(instance),
+                routed: true,
+            },
+            Ok(String::new()),
+        ),
         Err(error) => (State::Failed, Err(error)),
     };
     LIVE.lock().unwrap().get_mut(&pkg.id).unwrap().1 = state;
@@ -92,7 +112,7 @@ pub(super) fn stop(id: &str) -> Reply {
         if matches!(state, State::Quarantined { .. }) {
             return Err("cleanup_failed");
         }
-        let instance = state.active().ok_or("missing")?.clone();
+        let instance = state.loaded().ok_or("missing")?.clone();
         *state = State::Changing;
         instance
     };
@@ -116,7 +136,7 @@ pub fn finish() -> Reply {
         if !apps.values().any(|(_, state)| state.busy()) {
             break apps
                 .iter()
-                .filter(|(_, (_, state))| state.active().is_some())
+                .filter(|(_, (_, state))| state.loaded().is_some())
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
         }
@@ -142,11 +162,24 @@ pub(super) fn rescan() -> Result<Vec<Package>, &'static str> {
     catalog::discover_packages(&catalog::root().map_err(|_| "catalog_io")?)
 }
 
-/// 在获取实例表锁之前完成磁盘扫描，再合并运行状态。
+/// 串行刷新磁盘快照，扫描不占实例表锁；列表构造成功后才一次性发布可用路由。
 pub fn list() -> Reply {
-    let packages = rescan()?;
-    let apps = registry()?;
-    catalog::listing(packages, |id| {
+    static REFRESH: Mutex<()> = Mutex::new(());
+    let _refresh = REFRESH.lock().unwrap();
+    let mut packages = rescan()?;
+    let mut apps = registry()?;
+    let reply = catalog::listing(&mut packages, |id| {
         apps.get(id).map(|(pkg, state)| (pkg, state.status()))
-    })
+    })?;
+    let ready: std::collections::BTreeSet<_> = packages
+        .iter()
+        .filter(|p| p.status == "ready")
+        .map(|p| &p.id)
+        .collect();
+    for (id, (_, state)) in apps.iter_mut() {
+        if let State::Running { routed, .. } = state {
+            *routed = ready.contains(id);
+        }
+    }
+    Ok(reply)
 }

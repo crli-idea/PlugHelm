@@ -1,4 +1,4 @@
-use crate::{APPLY, DEFAULTS, Session, resize, window_thread};
+use crate::{APPLY, DEFAULTS, Session, native::resize, window_thread};
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
 #[derive(Default)]
@@ -7,14 +7,7 @@ pub struct Settings(HWND);
 impl Settings {
     /// 查询默认缩放值并更新管理窗口的缩放偏好。
     pub fn refresh(&self, owner: HWND, session: Session) {
-        let value = session
-            .request(plughelm_sdk::QUERY, "@ui.dpi.v1")
-            .and_then(|s| {
-                s.parse::<i32>()
-                    .ok()
-                    .filter(|n| matches!(n, 0 | 48..=960))
-                    .ok_or("无效的默认 DPI")
-            });
+        let value = plughelm_app::default_dpi(session);
         unsafe { resize::set_default(owner, value.ok()) };
         if self.0.is_null() {
             return;
@@ -30,18 +23,16 @@ impl Settings {
     /// 首次打开时创建设置页，再次打开时复用窗口。
     pub fn show(&mut self, owner: HWND, session: Session) {
         unsafe {
-            if self.0.is_null() {
-                let Ok(h) = window_thread::create_dialog(owner, 102, Some(dialog)) else {
-                    return warn(owner, "无法打开管理窗口设置");
-                };
-                self.0 = h;
+            match window_thread::open_form(self.0, owner, 102, Some(dialog), || Ok(())) {
+                Ok(Some(h)) => {
+                    self.0 = h;
+                    self.refresh(owner, session);
+                    resize::begin_dpi(owner, GetDlgItem(h, 41));
+                    window_thread::Controls(h).present(SW_SHOW);
+                }
+                Ok(None) => (),
+                Err(_) => warn(owner, "无法打开管理窗口设置"),
             }
-            if IsWindowVisible(self.0) == 0 {
-                self.refresh(owner, session);
-                resize::begin_dpi(owner, GetDlgItem(self.0, 41));
-                ShowWindow(self.0, SW_SHOW);
-            }
-            SetForegroundWindow(self.0);
         }
     }
 

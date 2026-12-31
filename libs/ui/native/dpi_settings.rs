@@ -19,7 +19,7 @@ impl WindowDpi {
 
 // Each owner supplies the private path and a value obtained through its own session.
 /// 绑定私有偏好文件并恢复该窗口上次保存的缩放策略。
-pub(super) unsafe fn remember_dpi(h: HWND, file: PathBuf) {
+pub(crate) unsafe fn remember_dpi(h: HWND, file: PathBuf) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
     };
@@ -30,7 +30,7 @@ pub(super) unsafe fn remember_dpi(h: HWND, file: PathBuf) {
 }
 
 /// 填充缩放选项并选中当前策略。
-pub(super) unsafe fn begin_dpi(h: HWND, combo: HWND) {
+pub(crate) unsafe fn begin_dpi(h: HWND, combo: HWND) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
     };
@@ -63,7 +63,7 @@ pub(super) unsafe fn begin_dpi(h: HWND, combo: HWND) {
 }
 
 /// 保存下拉框中的选择，成功后将新策略应用到窗口。
-pub(super) unsafe fn save_dpi(h: HWND, combo: HWND) -> io::Result<()> {
+pub(crate) unsafe fn save_dpi(h: HWND, combo: HWND) -> io::Result<()> {
     let Some(s) = (unsafe { state(h) }) else {
         return Err(io::Error::other("窗口已关闭"));
     };

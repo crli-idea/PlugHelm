@@ -16,6 +16,12 @@ LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|r(?P<h>#*)".*?"(?P=h)|"(?:\\.|[^"\\]
 UI_IO = re.compile(r"\b(?:fs\s*::\s*\w+|(?:File|OpenOptions|Command)\s*::\s*(?:open|create|create_new|new)|reqwest\s*::\s*\w+|(?:TcpStream|UdpSocket)\s*::\s*\w+)\b")
 
 
+# Check the source path before a Rust use-tree renames its module, type or function.
+UI_IMPORT_IO = re.compile(
+    r"\buse\s+(?:::)?(?:reqwest\b|std\s*::\s*(?:\{[^;]*?)?\b(?:fs\b|"
+    r"(?:net|process)\s*::\s*(?:\{[^;]*?)?(?:\b(?:TcpStream|UdpSocket|Command)\b|\*)))"
+)
+
 SDK_LIFECYCLE = re.compile(r"\bfn\s+(?:start|stop|plughelm_v1)\b|\bstatic\s+(?:mut\s+)?\w+\s*:[^;=]*\bSession\b")
 UI_BINDING = re.compile(r"\bstatic\s+(?:mut\s+)?\w+\s*:[^;=]*\b(?:Context|Session)\b|\bplughelm_sdk\b|\bfn\s+plughelm_v1\b")
 UI_SESSION = re.compile(r"\b(?:ui|view|dialog|native|window)\s*::\s*(?:session|context|BINDING)\b")
@@ -37,6 +43,8 @@ def is_ui(path, code):
 
 
 def rust_rules(directory, path, code):
+    if directory == ROOT / "libs/app":
+        yield re.compile(r"\bstatic\s+(?:mut\s+)?\w+\s*:"), "shared instance in App library"
     if directory == ROOT / "libs/sdk":
         yield SDK_LIFECYCLE, "SDK lifecycle"
     if directory == ROOT / "libs/ui":
@@ -45,6 +53,7 @@ def rust_rules(directory, path, code):
         yield UI_SESSION, "session from UI"
         if is_ui(path, code):
             yield UI_IO, "UI direct I/O"
+            yield UI_IMPORT_IO, "UI direct I/O"
         if path.parts[0] == "logic" or (path.parts[0] == "src" and path.as_posix() not in {"src/lib.rs", "src/main.rs"}
                 and not UI_MODULES.intersection(path.with_suffix("").parts)):
             yield UI_IMPORT, "business depends on UI"
@@ -65,6 +74,7 @@ def dependency_errors(manifests):
         parts = root.relative_to(ROOT).parts
         core = parts[0] == "core"
         logic = parts[0] == "apps" and parts[2:3] == ("logic",)
+        headless = logic or parts[:2] in (('libs','sdk'), ('libs','app'), ('libs','storage'))
         pending, seen = [(root,)], set()
         while pending:
             chain = pending.pop()
@@ -76,7 +86,7 @@ def dependency_errors(manifests):
                 if core and name in {"reqwest", "ureq", "hyper", "tauri", "winit", "dialog-layout"}:
                     yield f"Core cannot depend on network/UI crate {name}"
                 if path is None:
-                    if logic and name in {"windows-sys", "dialog-layout", "winit", "tauri"}:
+                    if headless and name in {"windows-sys", "dialog-layout", "winit", "tauri"}:
                         yield f"business depends on UI: {here} -> {name}"
                     continue
                 dest = (here / path).resolve()
@@ -86,7 +96,9 @@ def dependency_errors(manifests):
                     yield f"Untracked local dependency: {here} -> {dest}"
                 elif (parts[0] == 'libs' and not dest.is_relative_to(ROOT/'libs')
                       or parts[0] == 'apps' and not dest.is_relative_to(ROOT.joinpath(*parts[:2])) and not dest.is_relative_to(ROOT/'libs')
-                      or (logic or parts[:2] == ('libs','sdk')) and dest.is_relative_to(ROOT/'libs/ui')):
+                      or headless and dest.is_relative_to(ROOT/'libs/ui')
+                      or parts[:2] in (('libs','sdk'), ('libs','storage'))
+                      or parts[:2] == ('libs','ui') and dest in (ROOT/'libs/app', ROOT/'libs/sdk')):
                     yield 'Forbidden dependency: ' + ' -> '.join(p.relative_to(ROOT).as_posix() for p in (*chain, dest))
                 else:
                     pending.append((*chain, dest))

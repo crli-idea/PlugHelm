@@ -207,6 +207,9 @@ impl<'a> Dialog<'a> {
         }
         rust.push_str("];\n");
         if self.dpi_settings {
+            rust.push_str("mod plughelm_storage {\n");
+            rust.push_str(plughelm_storage::SOURCE);
+            rust.push_str("}\n");
             rust.push_str(include_str!("dpi.rs"));
             rust.push_str(include_str!("../native/dpi_settings.rs"));
         } else {
@@ -290,15 +293,14 @@ impl Control {
             0 | u16::MAX => return Err(Error::InvalidId),
             id => i32::from(id),
         };
-        if !self.text.is_empty()
-            && matches!(
-                self.kind,
-                TextBox | Number | ComboBox | EditableCombo | Report | Bitmap | List | Tree | Tabs
-            )
-        {
+        let custom = matches!(self.kind, Tree | Tabs | Report | Bitmap);
+        let field = matches!(
+            self.kind,
+            TextBox | Number | ComboBox | EditableCombo | List
+        );
+        if (custom || field) && !self.text.is_empty() {
             return Err(Error::InvalidText);
         }
-        let text = quote(&self.text)?;
         let h = self.height(r);
         let (name, style) = match self.kind {
             Label => ("LTEXT", "SS_NOPREFIX | SS_ENDELLIPSIS"),
@@ -337,15 +339,16 @@ impl Control {
             (true, _) => format!("{style} | NOT WS_VISIBLE"),
         };
         let coords = format!("{}, {}, {}, {h}", r.x, r.y, r.width);
-        if matches!(self.kind, Tree | Tabs | Report | Bitmap) {
+        if custom {
             return Ok(format!("CONTROL \"\", {id}, \"{name}\", {flags}, {coords}"));
         }
-        let prefix = match self.kind {
-            TextBox | Number | ComboBox | EditableCombo | List => String::new(),
-            _ => format!("{text}, "),
+        let prefix = if field {
+            String::new()
+        } else {
+            format!("{}, ", quote(&self.text)?)
         };
         let tail = if flags.is_empty() {
-            String::new()
+            flags
         } else {
             format!(", {flags}")
         };
@@ -375,6 +378,8 @@ fn compile_resources(layout: &str, adapter: &str, window: Option<WindowResources
     let object = out.join(if msvc { "dialog.res" } else { "dialog.o" });
     let mut rc =
         String::from("#include <windows.h>\n#include <commctrl.h>\n2 24 \"dialog.manifest\"\n");
+    fs::write(out.join("resize.rs"), adapter).unwrap();
+    fs::write(out.join("dialog.rs"), include_str!("../native/dialog.rs")).unwrap();
     let (assembly, [a, b, c, d], dpi) = if let Some(w) = window {
         assert!(
             !w.assembly.is_empty()
@@ -385,15 +390,8 @@ fn compile_resources(layout: &str, adapter: &str, window: Option<WindowResources
         fs::write(out.join("window.ico"), w.icon).expect("write window icon");
         rc.push_str("1 ICON \"window.ico\"\n");
         rc.push_str(w.extra_dialogs);
-        fs::write(out.join("resize.rs"), adapter).unwrap();
         (w.assembly, w.version, w.per_monitor)
     } else {
-        let code = include_str!("../native/dialog.rs");
-        fs::write(
-            out.join("dialog.rs"),
-            format!("mod resize {{\n{adapter}\n}}\n{code}"),
-        )
-        .unwrap();
         ("PlugHelm.NativeDialog", [0, 2, 0, 0], false)
     };
     let dpi = if dpi {
@@ -407,10 +405,7 @@ fn compile_resources(layout: &str, adapter: &str, window: Option<WindowResources
     let manifest = format!(
         include_str!("../native/dialog.manifest"),
         assembly = assembly,
-        a = a,
-        b = b,
-        c = c,
-        d = d,
+        version = format_args!("{a}.{b}.{c}.{d}"),
         dpi = dpi
     );
     rc.push_str(layout);

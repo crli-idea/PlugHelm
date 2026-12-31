@@ -177,9 +177,10 @@ impl Job {
         self.probe_session(&dir)
     }
 
-    /// 通过临时会话验证管理进程可以报告预期状态并退出。
+    /// 通过显式管道会话验证管理进程可以报告预期状态并退出。
     fn probe_session(&self, dir: &Path) -> io::Result<()> {
         let mut child = Command::new(dir.join(self.manager.image.file_name().unwrap()))
+            .arg("--stdio")
             .env_remove("PH_UPDATE_JOB")
             .current_dir(dir)
             .stdin(Stdio::piped())

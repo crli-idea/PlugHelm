@@ -22,9 +22,10 @@ def dependencies(root, crates, graph, folder, logic):
         if folder != ROOT / 'core' and path.is_relative_to(ROOT / 'libs'):
             allowed = True
         if ((spec['source'] is None and not allowed)
-                or (logic or folder in (ROOT/'core', ROOT/'libs/sdk')) and spec['name'] in UI
+                or (logic or folder in (ROOT/'core', ROOT/'libs/sdk', ROOT/'libs/app', ROOT/'libs/storage')) and spec['name'] in UI
                 or folder == ROOT/'core' and spec['name'] in {'reqwest', 'ureq', 'hyper'}
-                or folder == ROOT/'libs/ui' and path == ROOT/'libs/sdk'):
+                or folder in (ROOT/'libs/sdk', ROOT/'libs/storage') and spec['source'] is None and path != folder
+                or folder == ROOT/'libs/ui' and path in (ROOT/'libs/sdk', ROOT/'libs/app')):
             raise ValueError('Forbidden Cargo chain: ' + ' -> '.join(crates[c]['name'] for c in chain))
         pending.extend((*chain, dep) for dep in graph[node])
     return seen

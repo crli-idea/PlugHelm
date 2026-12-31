@@ -1,3 +1,4 @@
+use plughelm_app::{Input, Instance, Resident, Session};
 mod mouse;
 mod shell;
 
@@ -16,22 +17,18 @@ const OPEN: u32 = WM_APP + 1;
 const MENU: u32 = WM_APP + 2;
 const RESTORE: u32 = WM_APP + 3;
 const QUIT: u32 = WM_APP + 4;
-pub mod window_thread {
-    include!(concat!(env!("OUT_DIR"), "/window_thread.rs"));
+pub mod native {
+    include!(concat!(env!("OUT_DIR"), "/dialog.rs"));
 }
-use plughelm_sdk::{ACTION, EXIT, Input, Session};
+use native::window_thread;
+use plughelm_sdk::{ACTION, EXIT};
 use window_thread::{Ready, WindowThread, pump};
 
 struct Worker {
     window: WindowThread,
     dpi: Arc<AtomicI32>,
 }
-enum App {
-    Idle,
-    Bound(Session),
-    Running(Worker),
-}
-static APP: Mutex<App> = Mutex::new(App::Idle);
+static APP: Mutex<Instance<Worker>> = Mutex::new(Instance::Idle);
 
 /// 执行绑定的动作或弹出菜单，将失败原因反馈给用户。
 fn dispatch(session: Session, tray: &shell::Tray, key: &str, pos: usize) {
@@ -102,7 +99,7 @@ fn run(
     }
 }
 
-impl Worker {
+impl Resident for Worker {
     /// 定位本实例配置，启动入口线程并共享当前默认缩放值。
     fn start(session: Session, data: &str) -> Option<Self> {
         let config = Path::new(data).parent()?.join("config.yml");
@@ -111,39 +108,20 @@ impl Worker {
         let window = WindowThread::spawn(move |ready| run(session, config, published, ready))?;
         Some(Self { window, dpi })
     }
-}
-
-/// 处理入口实例的生命周期、设置动作和缩放查询。
-///
-/// # Safety
-/// 由 Runtime 提供本次调用有效的 v1 缓冲区；绑定的会话只可用至 STOP。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn plughelm_v1(op: u32, data: *const u8, len: usize) -> i32 {
-    plughelm_sdk::status(|| {
-        let input = unsafe { Input::decode(op, data, len) }?;
-        let mut app = APP.lock().ok()?;
-        Some(match (input, &mut *app) {
-            (Input::Bind(host), App::Idle) => {
-                *app = App::Bound(host);
-                true
-            }
-            (Input::Start(path), App::Bound(host)) => {
-                *app = Worker::start(*host, path).map_or(App::Idle, App::Running);
-                matches!(*app, App::Running(_))
-            }
-            (Input::Action("settings"), App::Running(worker)) => {
-                worker.window.post(mouse::SETTINGS, 0)
-            }
-            (Input::Query("ui.dpi.v1", reply), App::Running(worker)) => {
-                reply.write(&worker.dpi.load(Ordering::Acquire).to_string())
-            }
-            (Input::Stop, App::Running(_)) => {
-                let App::Running(worker) = std::mem::replace(&mut *app, App::Idle) else {
-                    unreachable!()
-                };
-                worker.window.close()
+    /// 设置动作交给托盘线程，缩放查询直接读取它发布的快照。
+    fn handle(&mut self, input: Input<'_>) -> bool {
+        match input {
+            Input::Action("settings") => self.window.post(mouse::SETTINGS, 0),
+            Input::Query("ui.dpi.v1", reply) => {
+                reply.write(&self.dpi.load(Ordering::Acquire).to_string())
             }
             _ => false,
-        })
-    })
+        }
+    }
+    /// 等待入口线程销毁通知图标和设置页。
+    fn stop(self) -> bool {
+        self.window.close()
+    }
 }
+
+plughelm_app::export!(APP);

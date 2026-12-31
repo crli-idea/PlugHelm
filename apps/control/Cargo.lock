@@ -6,13 +6,16 @@ version = 4
 name = "control-logic"
 version = "0.1.0"
 dependencies = [
- "serde",
- "serde_json",
+ "plughelm-app",
+ "plughelm-sdk",
 ]
 
 [[package]]
 name = "dialog-layout"
 version = "0.1.0"
+dependencies = [
+ "plughelm-storage",
+]
 
 [[package]]
 name = "itoa"
@@ -27,17 +30,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "plughelm-app"
+version = "0.1.0"
+dependencies = [
+ "plughelm-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "plughelm-control"
-version = "0.4.1"
+version = "0.4.3"
 dependencies = [
  "control-logic",
  "dialog-layout",
+ "plughelm-app",
  "plughelm-sdk",
  "windows-sys",
 ]
 
 [[package]]
 name = "plughelm-sdk"
+version = "0.1.0"
+
+[[package]]
+name = "plughelm-storage"
 version = "0.1.0"
 
 [[package]]

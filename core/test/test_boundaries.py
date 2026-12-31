@@ -39,6 +39,18 @@ class Architecture(unittest.TestCase):
         self.write("apps/example/src/ui.rs", 'fn draw() { let _ = std::fs::\nread_to_string("state"); }')
         self.check("UI direct I/O")
 
+    def test_ui_cannot_rename_io(self):
+        for source in ('use std::fs as disk; fn draw(){ let _ = disk::read("state"); }',
+                       'use std::{fs::{self as disk, read as load}}; fn draw(){ let _ = load("state"); }',
+                       'use std::{net::TcpStream as Wire}; fn draw(){ let _ = Wire::connect("addr"); }',
+                       'use std::process::Command as Run; fn draw(){ let _ = Run::new("cmd"); }',
+                       'use std::net::TcpStream as Client; fn draw(){ let _ = Client::connect("addr"); }'):
+            with self.subTest(source=source):
+                self.write('apps/example/src/ui.rs', source)
+                self.check('UI direct I/O')
+        self.write('apps/example/src/ui.rs', 'use crate::logic as disk; fn draw(){ disk::read(); }')
+        self.check()
+
     def test_ui_download(self):
         self.write("apps/example/src/view.rs", 'fn load() { let _ = reqwest::get(url); }')
         self.check("UI direct I/O")
@@ -50,6 +62,20 @@ class Architecture(unittest.TestCase):
     def test_sdk_request_is_not_lifecycle(self):
         self.write("libs/sdk/src/lib.rs", "pub const START_INSTANCE: u8 = 13; // fn stop()\n"
                                          "impl Session { pub fn request(self, op: u8) {} }")
+        self.check()
+
+    def test_app_helpers_must_not_share_instances(self):
+        self.write('libs/app/src/lib.rs', 'static LIVE: Mutex<Option<Session>> = Mutex::new(None);')
+        self.check('shared instance')
+        self.write('libs/app/src/lib.rs', 'pub struct Instance<T>(Mutex<Option<T>>);')
+        self.check()
+
+    def test_app_helpers_cannot_depend_on_ui(self):
+        self.write('libs/app/Cargo.toml', '[dependencies]\nwidgets={path="../ui"}')
+        self.write('libs/ui/Cargo.toml', '[package]\nname="dialog-layout"')
+        self.check('Forbidden dependency')
+        self.write('libs/app/Cargo.toml', '[dependencies]\nclient={path="../sdk"}')
+        self.write('libs/sdk/Cargo.toml', '[package]\nname="plughelm-sdk"')
         self.check()
 
     def test_business_cannot_obtain_session_from_ui(self):

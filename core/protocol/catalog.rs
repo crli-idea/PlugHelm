@@ -264,7 +264,7 @@ pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
 
 /// 合并磁盘清单与实时状态，列举操作本身不改变实例。
 pub fn listing<'a>(
-    mut current: Vec<Package>,
+    current: &mut [Package],
     lookup: impl Fn(&str) -> Option<(&'a Package, &'static str)>,
 ) -> crate::Reply {
     for app in current.iter_mut().filter(|p| p.entry.is_some()) {

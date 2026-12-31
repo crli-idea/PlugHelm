@@ -214,7 +214,7 @@ pub(super) unsafe fn input(h: HWND, m: &MSG) -> bool {
 
 // GWLP_USERDATA is reserved for this module until WM_NCDESTROY.
 /// 处理窗口初始化、缩放和尺寸变化，销毁时移除绑定状态。
-pub(super) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
+pub(crate) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
     if msg == WM_INITDIALOG {
         Scale::attach(h);
         return false;
@@ -268,11 +268,16 @@ pub(super) unsafe fn handle(h: HWND, msg: u32, w: usize, l: isize) -> bool {
 }
 
 /// 更新继承的 DPI 并按当前策略重新计算布局。
-pub(super) unsafe fn set_default(h: HWND, value: Option<i32>) {
+pub(crate) unsafe fn set_default(h: HWND, value: Option<i32>) {
     let Some(s) = (unsafe { state(h) }) else {
         return;
     };
     let old = s.policy.get();
     s.policy.set(value.filter(|n| (48..=960).contains(n)));
     s.refresh_dpi(h, old);
+}
+
+/// 判断窗口显示或重新激活时是否需要重新查询默认缩放。
+pub(super) fn needs_default(msg: u32, w: usize) -> bool {
+    (msg == WM_SHOWWINDOW && w != 0) || (msg == WM_ACTIVATE && w as u16 != 0)
 }

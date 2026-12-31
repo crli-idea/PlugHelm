@@ -117,6 +117,6 @@ if __name__ == '__main__':
         shutil.copy2(app/'plugin.yml',folder)
         shutil.copy2(build/'plughelm_update.dll',folder)
         (folder.parent/'config.yml').write_text('temp: scratch')
-        with sp.Popen([root/'plughelm.exe'], cwd=root, stdin=sp.PIPE, stdout=sp.PIPE) as p:
+        with sp.Popen([root/'plughelm.exe', '--stdio'], cwd=root, stdin=sp.PIPE, stdout=sp.PIPE) as p:
             exercise(p, root)
         assert (folder.parent/'scratch').is_dir() and not list((folder.parent/'scratch').iterdir())

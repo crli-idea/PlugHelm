@@ -9,7 +9,10 @@ publish = false
 
 [features]
 default = []
-win32-rc = []
+win32-rc = ["dep:plughelm-storage"]
+
+[dependencies]
+plughelm-storage = { path = "../storage", optional = true }
 
 [[example]]
 name = "settings"

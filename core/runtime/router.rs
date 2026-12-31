@@ -133,7 +133,13 @@ pub fn action(data: &str) -> Reply {
 fn pin_caller(token: u64, op: u8, data: &str) -> Result<Arc<Instance>, &'static str> {
     let apps = registry()?;
     for (id, (_, state)) in apps.iter() {
-        if let Some(instance) = state.active()
+        // A suspended launcher must still be able to refresh the list or exit.
+        let caller = if matches!(op, LIST | EXIT) {
+            state.loaded()
+        } else {
+            state.active()
+        };
+        if let Some(instance) = caller
             && instance.token == token
         {
             if matches!(op, STOP_INSTANCE | START_INSTANCE) && id == data {

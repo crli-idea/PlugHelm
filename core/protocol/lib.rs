@@ -14,7 +14,7 @@ const LIMIT: usize = 65536;
 
 pub type Reply = Result<String, &'static str>;
 
-/// 识别独立会话的启动参数，确保两个进程采用相同的会话模式。
+/// Runtime 只接受 Manager 明确传入的独立会话标记，不从自己的管道推断模式。
 pub fn standalone() -> bool {
     std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--run"))
 }

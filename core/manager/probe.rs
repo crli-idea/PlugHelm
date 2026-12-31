@@ -20,11 +20,8 @@ pub struct Runtime {
 impl Runtime {
     /// 启动子进程并通过独占管道握手，确认协议可用后才交给会话。
     pub fn spawn(root: &Path, standalone: bool) -> io::Result<Self> {
-        let mut command = Command::new(root.join(format!("plughelm-runtime{EXE_SUFFIX}")));
-        if standalone {
-            command.arg("--run");
-        }
-        let mut child = command
+        let mut child = Command::new(root.join(format!("plughelm-runtime{EXE_SUFFIX}")))
+            .arg(if standalone { "--run" } else { "--stdio" })
             .env("PH_MANAGER_PID", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

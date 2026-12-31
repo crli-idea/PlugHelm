@@ -37,6 +37,7 @@
 
 ## 发行与更新硬性规则
 
+- 仓库和发行包中的 JSON 文件统一使用 UTF-8，每层缩进一个真实 Tab，中文直接写入，文件末尾保留一个换行。打包时按最终写入的字节计算 SHA-256。进程间通信仍按协议编码。
 - 运行目录和插件清单不得出现 `checksums.json`、Ed25519、公钥、私钥、签名文件、签名字段或授权表。
 - 发行包只使用 `plugin.yml`、入口库、资源和 `release.json`。`release.json` 可以记录文件 SHA-256，作为下载损坏和文件不一致检查，不是授权机制。
 - `metadata.distribution.source` 和可选的 `distribution.asset` 只描述发行来源。Core 不联网、不下载、不安装，也不硬编码任何仓库地址。

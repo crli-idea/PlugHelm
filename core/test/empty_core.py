@@ -23,7 +23,7 @@ def request(op, seq=1, length=0):
 
 def session(binary, *ops):
     data = b"".join(request(op, i) for i, op in enumerate(ops, 1))
-    with sp.Popen([binary], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
+    with sp.Popen([binary, "--stdio"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
         try:
             replies, err = proc.communicate(data, timeout=10)
         except sp.TimeoutExpired:
@@ -48,6 +48,8 @@ def exercise(folder):
     apps = folder / "plugins"
     before = set(folder.iterdir())
     assert not apps.exists()
+    sp.run([manager], stdin=sp.DEVNULL, timeout=5, check=True)
+    assert sp.run([manager, "--invalid"], capture_output=True, timeout=5).returncode != 0
     empty = [(OK, b"[]"), (OK, b"")]
     assert session(manager, LIST, EXIT)[1] == empty
     assert set(folder.iterdir()) == before
@@ -68,7 +70,7 @@ def exercise(folder):
     assert session(manager, 99, LIST, EXIT)[1] == [(ERROR, b"unsupported"), *empty]
     for malformed in (b"PH", b"PH\x02" + request(LIST)[3:], request(LIST, 2),
                       request(LIST, 1, 65537), request(LIST) * 2):
-        bad = sp.run([manager], input=malformed, capture_output=True, timeout=3)
+        bad = sp.run([manager, "--stdio"], input=malformed, capture_output=True, timeout=3)
         assert bad.returncode != 0
         assert len(bad.stdout) == (14 if malformed == request(LIST) * 2 else 0)
     package = apps / "example.task" / "app"

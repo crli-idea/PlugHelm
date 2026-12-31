@@ -25,6 +25,14 @@ pub fn mouse_point(pos: usize) -> POINT {
 /// 已有窗口的子控件操作，不接管窗口所有权。
 pub struct Controls(pub HWND);
 impl Controls {
+    /// 内容填充完成后显示表单并激活，主窗口可指定恢复最小化状态。
+    pub fn present(&self, mode: i32) {
+        unsafe {
+            ShowWindow(self.0, mode);
+            SetForegroundWindow(self.0);
+        }
+    }
+
     /// 用宽字符串替换指定控件的文字。
     pub fn text(&self, id: i32, text: &str) {
         unsafe { SetDlgItemTextW(self.0, id, wide(text).as_ptr()) };
@@ -75,6 +83,29 @@ pub unsafe fn create_dialog(owner: HWND, resource: u16, proc: DLGPROC) -> io::Re
     }
 }
 
+/// 已显示时只激活；否则先让调用方重载数据，成功后才创建或复用隐藏表单。
+///
+/// # Safety
+/// 句柄、资源和窗口过程须满足 create_dialog 的约束，且由当前窗口线程持有。
+pub unsafe fn open_form(
+    current: HWND,
+    owner: HWND,
+    resource: u16,
+    proc: DLGPROC,
+    prepare: impl FnOnce() -> io::Result<()>,
+) -> io::Result<Option<HWND>> {
+    if unsafe { IsWindowVisible(current) } != 0 {
+        unsafe { SetForegroundWindow(current) };
+        return Ok(None);
+    }
+    prepare()?;
+    if current.is_null() {
+        unsafe { create_dialog(owner, resource, proc) }.map(Some)
+    } else {
+        Ok(Some(current))
+    }
+}
+
 /// 把确认消息转发给所有者，取消或关闭时隐藏表单。
 ///
 /// # Safety
@@ -104,6 +135,19 @@ impl<T: Send + 'static> Task<T> {
     pub fn busy(&self) -> bool {
         self.0.is_some()
     }
+    /// 任务成功入队后才更新进度文字，忙碌或启动失败时保留原提示。
+    pub fn launch(
+        &mut self,
+        h: HWND,
+        done: u32,
+        status: (i32, &str),
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> io::Result<()> {
+        self.submit(h as usize, done, work)?;
+        Controls(h).text(status.0, status.1);
+        Ok(())
+    }
+
     /// 在空闲槽中启动后台任务，结束后向窗口线程投递完成通知。
     pub fn submit(
         &mut self,
@@ -126,6 +170,15 @@ impl<T: Send + 'static> Task<T> {
     /// 取走任务并等待线程退出，保留失败或 panic 结果。
     pub fn take(&mut self) -> Option<thread::Result<T>> {
         Some(self.0.take()?.join().and_then(|result| result))
+    }
+}
+impl<T: Send + 'static, E: From<&'static str> + Send + 'static> Task<Result<T, E>> {
+    /// 取回业务结果，将工作线程异常转换为同一错误通道；没有待收任务时不改变界面。
+    pub fn finish(&mut self) -> Option<Result<T, E>> {
+        let result = self
+            .take()?
+            .unwrap_or_else(|_| Err("后台任务失败，请重试".into()));
+        Some(result)
     }
 }
 impl<T> Drop for Task<T> {

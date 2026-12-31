@@ -1,5 +1,6 @@
 """Compile trusted Rust layouts and write or check their adjacent .rc files."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess as sp
@@ -15,10 +16,15 @@ def main():
     crate = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
-        lib = tmp / "libdialog_layout.rlib"
+        build = sp.check_output([os.environ.get("CARGO", "cargo"), "build", "--manifest-path", crate / "Cargo.toml",
+                                 "--target-dir", tmp, "--frozen", "--features", "win32-rc",
+                                 "--message-format=json-render-diagnostics"])
+        libs = {event["target"]["name"]: Path(name) for event in map(json.loads, build.splitlines())
+                if event["reason"] == "compiler-artifact" for name in event["filenames"] if name.endswith(".rlib")}
+        lib = libs.pop("dialog_layout")
         rustc = [os.environ.get("RUSTC", "rustc"), "--edition=2024"]
-        sp.run([*rustc, "--crate-name", "dialog_layout", "--crate-type", "rlib",
-                "--cfg", 'feature="win32-rc"', crate / "src/lib.rs", "-o", lib], check=True)
+        for directory in {p.parent for p in libs.values()}:
+            rustc.extend(["-L", f"dependency={directory}"])
         common = None
         for i, source in enumerate(args.sources):
             if source.suffix != ".rs":

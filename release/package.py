@@ -13,8 +13,8 @@ out = Path("target/dist")
 build = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release"
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
+def json_text(value):
+    return json.dumps(value, ensure_ascii=False, indent="\t") + "\n"
 
 
 def core_info():
@@ -22,12 +22,10 @@ def core_info():
 
 
 def apps():
-    seen = set()
     for folder, spec in plan["apps"].items():
         raw = Path(folder, "plugin.yml").read_bytes()
         app = yaml.safe_load(raw)
-        assert app["id"] not in seen and app["platform"] == "windows"
-        seen.add(app["id"])
+        assert app["platform"] == "windows"
         yield app, spec, raw, "plugins/" + spec["path"] + "/app/"
 
 
@@ -35,60 +33,42 @@ def bundle(archive):
     for directory in [*plan["build"], *plan["apps"]]:
         subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
                         directory + "/Cargo.toml"], check=True)
+    catalog = {}
+
+    def package(info, files, asset, prefix):
+        assert info["id"] not in catalog
+        info["files"] = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+        manifest = json_text(info)
+        catalog[info["id"]] = {"manifest": manifest}
+        with ZipFile(out / asset, "x", ZIP_DEFLATED) as part:
+            for name, data in files.items():
+                part.writestr(prefix + name, data)
+            part.writestr("release.json", manifest)
+
     with ZipFile(archive, "x", ZIP_DEFLATED) as z:
-        z.writestr("core.json", json.dumps(core_info()))
-        for name in plan.get("binaries", []):
-            z.write(build / name, name)
+        core = core_info()
+        files = {name: (build / name).read_bytes() for name in plan["binaries"]}
+        files["core.json"] = json_text(core).encode("utf8")
+        for name, data in files.items():
+            z.writestr(name, data)
+        package(core, files, core["asset"], "")
         for path, label in plan["groups"].items():
             z.writestr("plugins/" + path + "/group.yml", "name: " + label + "\n")
         for app, spec, raw, prefix in apps():
-            z.writestr(prefix + "plugin.yml", raw)
-            for name in [app["entry"], *spec.get("extra", [])]:
-                content = (build / name).read_bytes()
-                z.writestr(prefix + name, content)
-        z.writestr("Start.cmd", b'@echo off\r\ncd /d "%~dp0" || exit /b 1\r\nstart "" plughelm.exe --run\r\n')
-
-
-def publish(archive, record):
-    content = archive.read_bytes()
-    assert sha(content) == record["sha256"]
-    catalog = {}
-    with ZipFile(archive) as z:
-        for app, spec, raw, prefix in apps():
-            assert z.read(prefix+"plugin.yml").replace(b"\r\n", b"\n") == raw.replace(b"\r\n", b"\n")
             info = {key: app[key] for key in ("id", "version", "platform")}
-            names = ["plugin.yml", app["entry"], *spec.get("extra", [])]
-            files = {name: z.read(prefix+name) for name in names}
-            info["files"] = {k:sha(v) for k,v in files.items()}
-            index = json.dumps(info, sort_keys=True, separators=(",", ":")).encode()
-            catalog[app["id"]] = {"manifest": index.decode()}
-            with ZipFile(out / (app["id"]+".zip"), "x", ZIP_DEFLATED) as package:
-                for name, data in files.items():
-                    package.writestr("app/" + name, data)
-                package.writestr("release.json", index)
-        info = core_info()
-        assert json.loads(z.read("core.json")) == info and info["id"] not in catalog
-        names = [*plan["binaries"], "core.json"]
-        info["files"] = {name: sha(z.read(name)) for name in names}
-        index = json.dumps(info, sort_keys=True, separators=(",", ":"))
-        catalog[info["id"]] = {"manifest": index}
-        with ZipFile(out / info["asset"], "x", ZIP_DEFLATED) as core:
-            for name in names:
-                core.writestr(name, z.read(name))
-            core.writestr("release.json", index)
-        for recipe in Path("release/collections").glob("*.yml"):
-            (out / recipe.name).write_bytes(recipe.read_bytes().replace(b"\r\n", b"\n"))
-    (out / "index.json").write_text(json.dumps(catalog, indent=2), encoding="utf8")
+            files = {"plugin.yml": raw}
+            for name in [app["entry"], *spec.get("extra", [])]:
+                files[name] = (build / name).read_bytes()
+            for name, data in files.items():
+                z.writestr(prefix + name, data)
+            package(info, files, app["id"] + ".zip", "app/")
+    for recipe in Path("release/collections").glob("*.yml"):
+        (out / recipe.name).write_bytes(recipe.read_bytes().replace(b"\r\n", b"\n"))
+    (out / "index.json").write_text(json_text(catalog), encoding="utf8", newline="\n")
 
 
 if __name__ == "__main__":
-    if not __debug__:
-        raise SystemExit("Safety checks required")
-    tag = sys.argv[1]
+    if not __debug__ or len(sys.argv) != 2:
+        raise SystemExit("Usage: python release/package.py VERSION")
     out.mkdir(exist_ok=True, parents=True)
-    archive = out / (plan["repo"]+"-"+tag+"-windows-x64.zip")
-    if len(sys.argv) == 2:
-        bundle(archive)
-        publish(archive, {"sha256": sha(archive.read_bytes())})
-    else:
-        publish(archive, json.loads(Path(sys.argv[2]).read_bytes()))
+    bundle(out / f"{plan['repo']}-{sys.argv[1]}-windows-x64.zip")

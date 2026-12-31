@@ -121,7 +121,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
             name=["one","two"][providers-1]
             add(name+".renderer","folder-"+name,{"mark":"DIRECT","touched":"count","fail":"Fail"},
                 provides={cap:"mark"},queries=queries,context=True)
-        with sp.Popen([root/("plughelm"+exe)],stdin=sp.PIPE,stdout=sp.PIPE) as p:
+        with sp.Popen([root/("plughelm"+exe), "--stdio"],stdin=sp.PIPE,stdout=sp.PIPE) as p:
             apps=json.loads(call(p,1,1))
             assert len(apps)==providers+1 and all(row["status"]=="ready" for row in apps),apps
             call(p,2,5,"fixture.client/invoke",providers==1)
@@ -129,6 +129,30 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
             call(p,4,5,"fixture.client/cycle",False)
             call(p,5,5,"fixture.client/canread",providers>0)
             call(p,6,5,"fixture.client/direct",providers>0)
+            if providers==1:
+                folder=root/'plugins/folder-one/app'
+                spec=folder/'plugin.yml'
+                original=spec.read_bytes()
+                for n, state in enumerate(('restart','duplicate','missing'), 1):
+                    if state=='restart':
+                        spec.write_text(json.dumps(dict(json.loads(original), version='2')))
+                    elif state=='duplicate':
+                        shutil.copytree(folder, root/'plugins/copy/app')
+                    else:
+                        spec.unlink()
+                    seq=7*n
+                    rows=json.loads(call(p,seq,1))
+                    statuses=[a['status'] for a in rows if a['id']=='one.renderer']
+                    assert statuses=={'restart':['restart'],'duplicate':['duplicate']*2,'missing':[]}[state]
+                    for i,route in enumerate(('one.renderer/mark','@sample.render.v1','fixture.client/query'),1):
+                        call(p,seq+i,5,route,False)
+                    if state=='duplicate':
+                        shutil.rmtree(root/'plugins/copy')
+                    spec.write_bytes(original)
+                    assert any(a['id']=='one.renderer' and a['status']=='ready' for a in json.loads(call(p,seq+4,1)))
+                    call(p,seq+5,5,'fixture.client/query')
+                    call(p,seq+6,5,'@sample.render.v1')
+                print('PASS refreshed routes: changed, duplicate, removed, restored; action and query')
             if providers==2:
                 call(p,7,5,"one.renderer/touched")
                 call(p,8,5,"two.renderer/touched",False)
@@ -137,7 +161,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
                 assert call(p,11,5,"two.renderer/fail",False)==b"app_failed"
                 call(p,12,4)
             else:
-                call(p,7,4)
+                call(p,28 if providers else 7,4)
             assert p.wait(8)==0
     print("PASS independent C context, direct action, read-only queries, missing/unique/ambiguous providers, cycle and cleanup")
 

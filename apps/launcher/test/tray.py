@@ -94,7 +94,7 @@ def test(root, build, view):
     home = package(root, Path(__file__).resolve().parents[1]/"plugin.yml", build, "a")
     if view:
         package(root, view, build, "b")
-    proc = sp.Popen([root/"plughelm.exe","--run"])
+    proc = sp.Popen([root/"plughelm.exe"], stdin=sp.DEVNULL)
     tray = None
     def runtime_pid():
         return next((n for name,n in children(proc.pid) if name=="plughelm-runtime.exe"),None)
@@ -102,7 +102,7 @@ def test(root, build, view):
         runtime = wait(runtime_pid)
         tray = wait(lambda:find(runtime,"PlugHelm.Tray"))
         wait(lambda:rect(tray))
-        second = sp.run([root/"plughelm.exe","--run"],capture_output=True,timeout=8)
+        second = sp.run([root/"plughelm.exe"], stdin=sp.DEVNULL, capture_output=True, timeout=8)
         assert second.returncode != 0 and b"already_running" in second.stderr, second
         assert proc.poll() is None and alive(runtime)
         user.SendMessageW(tray, user.RegisterWindowMessageW("TaskbarCreated"),0,0)

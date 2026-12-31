@@ -1,6 +1,6 @@
 use crate::window_thread::{module, wide};
 use crate::{MENU, OPEN, QUIT, RESTORE};
-use logic::session::Menu;
+use logic::session::App;
 use std::{
     io,
     ptr::{null, null_mut},
@@ -141,7 +141,7 @@ impl Tray {
     }
 
     /// 在点击位置构造分组菜单，取回所选动作后释放菜单。
-    pub fn menu(&self, pos: usize, enabled: bool, apps: Vec<Menu>) -> Option<String> {
+    pub fn menu(&self, pos: usize, enabled: bool, apps: Vec<App>) -> Option<String> {
         unsafe {
             let hwnd = self.icon.hWnd;
             let menu = CreatePopupMenu();
@@ -152,18 +152,18 @@ impl Tray {
             AppendMenuW(menu, state, OPEN as usize, w!("打开管理界面"));
             SetMenuDefaultItem(menu, OPEN, 0);
             let mut targets = Vec::new();
-            for (name, actions) in apps {
+            for app in apps {
                 let submenu = CreatePopupMenu();
                 if submenu.is_null() {
                     continue;
                 }
-                for (path, label) in actions {
+                for (key, label) in &app.actions {
                     let label = wide(&label.replace('&', "&&"));
                     if AppendMenuW(submenu, MF_STRING, 100 + targets.len(), label.as_ptr()) != 0 {
-                        targets.push(path);
+                        targets.push(app.route(key));
                     }
                 }
-                let title = wide(&name.replace('&', "&&"));
+                let title = wide(&app.name.replace('&', "&&"));
                 if AppendMenuW(menu, MF_POPUP, submenu as usize, title.as_ptr()) == 0 {
                     DestroyMenu(submenu);
                 }

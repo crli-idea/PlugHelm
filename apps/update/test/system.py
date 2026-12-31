@@ -1,4 +1,4 @@
-"""Windows --run from a throwaway bundle. Substitute only GitHub transport in the initiating DLL."""
+"""Windows default launch from a throwaway bundle. Substitute only GitHub transport in the initiating DLL."""
 import ctypes as c
 import hashlib
 import json
@@ -140,6 +140,11 @@ def exercise(root, feed, archive, dll, mode):
     for f in files:
         with f.open('ab') as out:
             out.write(b'test-original')
+    if mode in ('timeout','cancel'):
+        # A live child that never reads the plan or replies to the handshake.
+        source = root/'stall.c'
+        source.write_text('#include <windows.h>\nint main(void){CreateDirectoryA("started",NULL); Sleep(15000); return 1;}')
+        sp.run(['gcc',source,'-o',files[-1]],check=True)
     saved = {f:f.read_bytes() for f in [*files,core,spec,home/'app/plughelm_update.dll']}
     if mode=='rollback':
         bad_dll(feed)
@@ -168,7 +173,7 @@ __declspec(dllexport) int plughelm_v1(unsigned op,const void *p,size_t n) {
         nested.mkdir()
         (nested/'group.yml').write_text('name: Nested')
         directory.rename(nested/'not-the-id')
-    p = sp.Popen([root/'plughelm.exe','--run'],cwd=root,env=dict(os.environ,FIXTURE_FEED=str(feed)))
+    p = sp.Popen([root/'plughelm.exe'],stdin=sp.DEVNULL,cwd=root,env=dict(os.environ,FIXTURE_FEED=str(feed)))
     try:
         pid = wait(lambda:runtime(root),6)
         h = open_update(pid)
@@ -192,6 +197,19 @@ __declspec(dllexport) int plughelm_v1(unsigned op,const void *p,size_t n) {
             action=26
         assert user.IsWindowEnabled(user.GetDlgItem(h,action))
         send(user.GetDlgItem(h,action),0xf5,0,0)
+        if mode in ('timeout','cancel'):
+            scratch=home/'scratch'
+            wait(lambda: list(scratch.glob('job-*/started')),4)
+            if mode=='timeout':
+                wait(lambda:'超时' in field(h,15),8)
+                assert user.IsWindowEnabled(user.GetDlgItem(h,20)) and runtime(root)==pid
+            else:
+                user.PostMessageW(find(pid,'PlugHelm.Tray'),16,0,0)
+                assert p.wait(4)==0
+            assert all(f.read_bytes()==old for f,old in saved.items())
+            assert not list(scratch.glob('job-*'))
+            print('PASS stalled helper',mode,'no replacement, worker reclaimed',flush=True)
+            return
         try:
             assert (p.wait(12)!=0) == (mode=='cleanup')
         except sp.TimeoutExpired:
@@ -239,5 +257,5 @@ if __name__=='__main__':
         feed = temp/'feed'
         shutil.copytree(dist,feed)
         archive = next(feed.glob('PlugHelm-[0-9]*-windows-x64.zip'))
-        for mode in ['core','update','both','health','cleanup','rollback']:
+        for mode in ['timeout','cancel','core','update','both','health','cleanup','rollback']:
             exercise(temp/mode,feed,archive,dll,mode)

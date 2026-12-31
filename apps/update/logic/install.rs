@@ -2,7 +2,7 @@
 use crate::Result;
 use crate::transaction::{Target, Transaction};
 use crate::{
-    catalog::Installed,
+    catalog::{Installed, source},
     remote::{self, Candidate},
 };
 use serde::Deserialize;
@@ -33,9 +33,7 @@ impl Storage {
         let temp = home.join(config.temp.unwrap_or_else(|| "temp".into()));
         fs::create_dir_all(&temp)?;
         let plugins = std::env::current_exe()?
-            .parent()
-            .ok_or("无效目录")?
-            .join("plugins")
+            .with_file_name("plugins")
             .canonicalize()?;
         Ok(Self {
             plugins,
@@ -102,7 +100,7 @@ impl Storage {
             .parent()
             .and_then(|p| p.strip_prefix(&self.plugins).ok())
             .ok_or("目录不明")?;
-        let record = serde_json::to_vec(&(relative, app.source()))?;
+        let record = serde_json::to_vec(&(relative, source(app)))?;
         Ok(fs::write(dir.join(&app.id), record)?)
     }
 

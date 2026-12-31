@@ -4,7 +4,7 @@ default-members = [".", "logic"]
 
 [package]
 name = "plughelm-control"
-version = "0.4.1"
+version = "0.4.3"
 edition = "2024"
 build = "layout.rs"
 publish = false
@@ -16,10 +16,12 @@ dialog-layout = { path = "../../libs/ui", features = ["win32-rc"] }
 crate-type = ["cdylib"]
 
 [dependencies]
+plughelm-app = { path = "../../libs/app", features = ["dpi"] }
 logic = { package = "control-logic", path = "logic" }
 plughelm-sdk = { path = "../../libs/sdk" }
 windows-sys = {version = "0.61", features = [
     "Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_UI_HiDpi","Win32_System_LibraryLoader", "Win32_System_SystemInformation",
+    "Win32_System_ApplicationInstallationAndServicing", "Win32_System_WindowsProgramming",
     "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls"
 ]}
 

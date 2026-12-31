@@ -1,5 +1,5 @@
 use crate::{OPEN_SETTINGS, open_folder};
-use logic::session::App;
+use logic::session::{App, Output, actions, settings, status};
 use plughelm_sdk::{ACTION, LIST, PROBE};
 use windows_sys::Win32::{
     Foundation::*,
@@ -12,21 +12,13 @@ use crate::window_thread::{Controls, wide};
 const APPS: isize = 0;
 const HISTORY: isize = 1;
 
-type Reply = Result<String, &'static str>;
-
-struct Task {
-    op: u8,
-    data: String,
-    name: String,
-}
-
 pub struct Page {
     ui: Controls,
     apps: Vec<App>,
     tree: crate::tree::Tree,
     offset: usize,
     tab: isize,
-    worker: crate::window_thread::Task<(Task, Reply)>,
+    worker: crate::window_thread::Task<Output>,
 }
 
 impl Page {
@@ -77,18 +69,18 @@ impl Page {
         self.ui.text(15, message);
     }
     /// 用新清单重建应用树，优先按标识保留原来的选择。
-    fn catalog(&mut self, data: &str) -> Result<String, &'static str> {
-        let old = self.selected().map(|a| a.id.clone());
-        self.apps = App::parse(data)?;
-        let select = self
-            .apps
+    fn catalog(&mut self, apps: Vec<App>) {
+        let old = self.selected().map(|a| &a.id);
+        let select = apps
             .iter()
-            .position(|a| Some(&a.id) == old.as_ref())
+            .position(|a| Some(&a.id) == old)
             .unwrap_or_default();
-        self.tree
-            .rebuild(self.apps.iter().map(|a| (a.name(), &a.groups)), select);
+        self.apps = apps;
+        self.tree.rebuild(
+            self.apps.iter().map(|a| (a.name.as_str(), &a.groups)),
+            select,
+        );
         self.offset = 0;
-        Ok(format!("共 {} 个应用", self.apps.len()))
     }
 
     /// 根据当前标签页切换控件并更新详情。
@@ -109,18 +101,19 @@ impl Page {
     /// 根据选中的分组或应用及任务状态刷新右侧内容。
     fn details(&self) {
         let app = self.selected();
-        self.ui.text(18, app.map_or("", App::status));
-        let version = app
-            .filter(|a| !a.version.is_empty())
-            .map(|a| format!("版本 {}", a.version));
-        self.ui.text(16, version.as_deref().unwrap_or_default());
+        self.ui.text(18, app.map_or("", status));
+        let version = match app.map(|a| a.version.as_str()) {
+            None | Some("") => String::new(),
+            Some(v) => format!("版本 {v}"),
+        };
+        self.ui.text(16, &version);
         if let Some(a) = app {
             self.ui.text(11, "应用信息");
-            self.ui.text(13, a.name());
+            self.ui.text(13, a.name.as_str());
             self.ui.text(14, &a.id);
-            let caption = match a.actions().next() {
-                Some(_) => "应用操作",
-                None => "暂无可用操作",
+            let caption = match a.actions.len() {
+                0 => "暂无可用操作",
+                _ => "应用操作",
             };
             self.ui.text(12, caption);
         } else if let Some(path) = self.tree.group() {
@@ -150,7 +143,7 @@ impl Page {
 
     /// 将当前页的可用动作绑定到按钮，隐藏多余按钮。
     fn buttons(&self, app: Option<&App>) {
-        let mut actions = app.into_iter().flat_map(App::actions).skip(self.offset);
+        let mut actions = app.into_iter().flat_map(actions).skip(self.offset);
         for id in 100..=105 {
             let action = actions.next();
             if let Some((_, name)) = action {
@@ -171,32 +164,31 @@ impl Page {
     }
 
     /// 把控件操作解析为后台任务，忙碌或选择无效时拒绝提交。
-    fn request(&self, id: usize, row: isize) -> Option<Task> {
+    fn request(&self, id: usize, row: isize) -> Option<(u8, String, String)> {
         if self.worker.busy() {
             return None;
         }
-        let (op, data, name) = match id {
+        Some(match id {
             20 => (LIST, String::new(), "刷新应用".to_owned()),
             22 => (PROBE, String::new(), "检查运行器".to_owned()),
             OPEN_SETTINGS | 100..=105 if self.tab == APPS => {
                 let app = self.selected()?;
                 let (key, label) = if id == OPEN_SETTINGS {
-                    if row != self.tree.current() || app.status != "ready" {
+                    if row != self.tree.current() {
                         return None;
                     }
-                    let Some(settings) = app.settings() else {
+                    let Some(settings) = settings(app) else {
                         self.ui.text(15, "此应用未提供设置入口");
                         return None;
                     };
                     settings
                 } else {
-                    app.actions().nth(self.offset + id - 100)?
+                    actions(app).nth(self.offset + id - 100)?
                 };
-                (ACTION, format!("{}/{key}", app.id), label.clone())
+                (ACTION, app.route(key), label.clone())
             }
             _ => return None,
-        };
-        Some(Task { op, data, name })
+        })
     }
 
     /// 处理本地导航，或将需要宿主响应的操作交给后台执行。
@@ -210,7 +202,7 @@ impl Page {
             }),
             23 => {
                 let Some(app) = self.selected() else { return };
-                let pages = app.actions().count().div_ceil(6).max(1);
+                let pages = app.actions.len().div_ceil(6).max(1);
                 self.offset = (self.offset + 6) % (pages * 6);
             }
             24 => self.tab = self.list(24, TCM_GETCURSEL, 0, 0),
@@ -224,15 +216,12 @@ impl Page {
                 self.ui.text(15, "已清空活动记录");
             }
             _ => {
-                let Some(task) = self.request(id, row) else {
+                let Some((op, data, name)) = self.request(id, row) else {
                     return;
                 };
-                self.ui.text(15, &format!("{}…", task.name));
-                let run = move || {
-                    let reply = session.request(task.op, &task.data);
-                    (task, reply)
-                };
-                let sent = self.worker.submit(self.ui.0 as usize, crate::DONE, run);
+                let note = format!("{name}…");
+                let run = move || logic::session::execute(session, op, &data, &name);
+                let sent = self.worker.launch(self.ui.0, crate::DONE, (15, &note), run);
                 if sent.is_err() {
                     self.record("后台任务失败，请重试");
                 }
@@ -243,28 +232,14 @@ impl Page {
 
     /// 取回已完成的任务，更新清单或显示错误并恢复交互。
     pub fn complete(&mut self) {
-        let Some(result) = self.worker.take() else {
+        let Some(result) = self.worker.finish() else {
             return;
         };
-        let Ok((task, reply)) = result else {
-            self.record("后台任务失败，请重试");
-            self.render();
-            return;
-        };
-        let result = reply.and_then(|res| match task.op {
-            LIST => self.catalog(&res),
-            PROBE => Ok(format!("检查通过   ·   运行器 PID {}", res)),
-            _ => Ok(format!("{}   ·   已完成", task.name)),
-        });
-        match result {
-            Ok(msg) => self.record(&msg),
-            Err(e) => {
-                if task.op == LIST {
-                    let _ = self.catalog("[]");
-                }
-                self.record(&format!("{} · {e}", task.name));
-            }
+        let (apps, note) = result.unwrap_or_else(|e| (None, e));
+        if let Some(apps) = apps {
+            self.catalog(apps);
         }
+        self.record(&note);
         self.render();
     }
 }

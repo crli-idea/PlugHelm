@@ -1,7 +1,7 @@
 use crate::transaction::{Plan, SessionInfo};
 use crate::{Result, install::Storage};
 use crate::{
-    catalog::{Catalog, Installed},
+    catalog::{Catalog, Installed, matches},
     remote::Candidate,
 };
 use std::{
@@ -13,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 /// 取得当前会话的进程身份，供助手等待原进程退出。
 pub(super) fn session(host: plughelm_sdk::Session) -> Result<SessionInfo> {
@@ -30,6 +31,7 @@ pub(super) fn restart(
     items: Vec<&Candidate>,
     catalog: &Catalog,
     storage: &Storage,
+    stop: &watch::Sender<bool>,
     stage: impl Fn(&Candidate, &Path) -> Result<()>,
 ) -> Result<String> {
     let installed = catalog.inventory()?;
@@ -38,10 +40,7 @@ pub(super) fn restart(
     let result = (|| {
         for item in items {
             let id = &item.info.id;
-            if !installed
-                .iter()
-                .any(|a| a.status == "ready" && a.matches(item))
-            {
+            if !installed.iter().any(|a| matches(a, item)) {
                 return Err(format!("{id} 的来源或版本不符，请重新检查更新").into());
             }
             let core = id == &catalog.core.id;
@@ -58,7 +57,7 @@ pub(super) fn restart(
                 plan.app = item.info.files.clone();
             }
         }
-        plan.handoff(&work, catalog.host)
+        plan.handoff(&work, catalog.host, stop)
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(work);
@@ -90,36 +89,83 @@ impl Plan {
 
     // The helper opens both live process handles before we ask the session to exit.
     /// 启动助手并发送计划；收到就绪确认后才请求宿主退出并放行替换。
-    fn handoff(&self, work: &Path, host: plughelm_sdk::Session) -> Result<()> {
+    fn handoff(
+        &self,
+        work: &Path,
+        host: plughelm_sdk::Session,
+        stop: &watch::Sender<bool>,
+    ) -> Result<()> {
         let exe = work.join("update-helper.exe");
         fs::copy(self.home.join("app/update-helper.exe"), &exe)?;
         let mut command = Command::new(exe);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+        let mut data = serde_json::to_vec(self)?;
+        data.push(b'\n');
+        if *stop.borrow() {
+            return Err("已取消".into());
+        }
         let mut child = command
             .current_dir(work)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let mut input = child.stdin.take().unwrap();
-        let data = serde_json::to_vec(self)?;
-        input
-            .write_all(&data)
-            .and_then(|_| input.write_all(b"\n"))?;
-        let mut reply = [0];
-        if child.stdout.take().unwrap().read_exact(&mut reply).is_err() || reply != [1] {
-            return Err("更新助手未就绪，请检查临时目录和会话".into());
+        let result = wait_helper(&mut child, data, stop).and_then(|mut input| {
+            if *stop.borrow() {
+                return Err("已取消".into());
+            }
+            host.request(plughelm_sdk::EXIT, "")?;
+            Ok(input.write_all(&[1])?)
+        });
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        host.request(plughelm_sdk::EXIT, "")?;
-        Ok(input.write_all(&[1])?)
+        result
     }
+}
+
+/// 将写计划和读确认放在同一时限内。只终止本次尚未获准替换的助手，退出前收回管道线程。
+fn wait_helper(
+    child: &mut std::process::Child,
+    data: Vec<u8>,
+    stop: &watch::Sender<bool>,
+) -> Result<std::process::ChildStdin> {
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    thread::scope(|scope| {
+        let io = thread::Builder::new().spawn_scoped(scope, move || {
+            let mut reply = [0];
+            input.write_all(&data)?;
+            output.read_exact(&mut reply)?;
+            Ok::<_, std::io::Error>((reply, input))
+        })?;
+        while !io.is_finished() {
+            let cancelled = *stop.borrow();
+            if cancelled || Instant::now() >= until {
+                let _ = child.kill();
+                return Err(if cancelled {
+                    "已取消"
+                } else {
+                    "更新助手响应超时"
+                }
+                .into());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        match io.join() {
+            Ok(Ok(([1], input))) => Ok(input),
+            _ => Err("更新助手未就绪，请检查临时目录和会话".into()),
+        }
+    })
 }
 
 /// 仅在有效更新任务中启动验证线程，验证失败时请求退出以便回滚。
 pub(super) fn startup(
     temp: &Path,
     host: plughelm_sdk::Session,
-    stop: tokio::sync::watch::Receiver<bool>,
+    stop: watch::Receiver<bool>,
 ) -> Result<Option<thread::JoinHandle<()>>> {
     let Ok(name) = std::env::var("PH_UPDATE_JOB") else {
         return Ok(None);
@@ -152,13 +198,13 @@ pub(super) fn startup(
 /// 限时等待预期版本全部就绪，成功才写入确认文件。
 fn healthy(
     host: plughelm_sdk::Session,
-    stop: &tokio::sync::watch::Receiver<bool>,
+    stop: &watch::Receiver<bool>,
     work: &Path,
     expected: &BTreeMap<String, String>,
 ) -> bool {
     let until = Instant::now() + Duration::from_secs(10);
     while !*stop.borrow() && Instant::now() < until {
-        if Catalog::list(host).is_ok_and(|apps| {
+        if Installed::list(host).is_ok_and(|apps| {
             expected.iter().all(|(id, v)| {
                 apps.iter()
                     .any(|a| a.status == "ready" && a.id == *id && a.version == *v)
@@ -172,7 +218,7 @@ fn healthy(
 }
 
 /// 等待助手完成并释放可执行文件，再清理本次任务的临时记录。
-fn cleanup(stop: &tokio::sync::watch::Receiver<bool>, work: &Path) {
+fn cleanup(stop: &watch::Receiver<bool>, work: &Path) {
     for _ in 0..60 {
         if *stop.borrow() {
             return;

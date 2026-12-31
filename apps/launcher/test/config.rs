@@ -7,7 +7,9 @@ fn edit_and_conflict() {
     fs::create_dir(&dir).unwrap();
     let file = dir.join("config.yml");
     let mut config = Config::load(file.clone()).unwrap();
-    config.save(config.keys.clone(), 100, 0).unwrap();
+    assert!(!config.save(config.keys.clone(), 0, 0).unwrap());
+    assert!(!file.exists());
+    assert!(config.save(config.keys.clone(), 100, 0).unwrap());
     assert_eq!(Config::load(file.clone()).unwrap().delay, 100);
     let original = "# user\nright: menu # keep\ncustom:\n  extra: 88\ndouble_click_ms: 100 # ms\n";
     fs::write(&file, original).unwrap();
@@ -27,10 +29,13 @@ fn edit_and_conflict() {
         fs::read_to_string(&file).unwrap(),
         original.replace("100", "0").replace("menu", "none")
     );
-    config.save(config.keys.clone(), 0, 144).unwrap();
+    assert!(config.apply(config.keys.clone(), 0, true, 144).unwrap());
+    assert!(!config.apply(config.keys.clone(), 0, true, 192).unwrap());
     assert_eq!(Config::load(file.clone()).unwrap().dpi, 144);
     assert!(fs::read_to_string(&file).unwrap().contains("# keep"));
-    assert!(config.save(config.keys.clone(), 0, 17).is_err());
+    assert!(config.apply(config.keys.clone(), 0, false, 192).unwrap());
+    assert_eq!(Config::load(file.clone()).unwrap().dpi, 0);
+    assert!(config.apply(config.keys.clone(), 0, true, 17).is_err());
     for bad in [
         "default_dpi: -1",
         "left: 1",

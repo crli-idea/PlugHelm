@@ -7,6 +7,9 @@ use windows_sys::Win32::{
 type Result<T> = std::result::Result<T, &'static str>;
 
 struct Styles(usize, HANDLE);
+pub(crate) mod resize {
+    include!(concat!(env!("OUT_DIR"), "/resize.rs"));
+}
 pub mod window_thread {
     include!(concat!(env!("OUT_DIR"), "/window_thread.rs"));
 }
@@ -108,10 +111,7 @@ impl Dialog {
     }
     /// 显示对话框并将其带到前台。
     pub fn show(&self) {
-        unsafe {
-            ShowWindow(self.hwnd, SW_RESTORE);
-            SetForegroundWindow(self.hwnd);
-        }
+        window_thread::Controls(self.hwnd).present(SW_RESTORE);
     }
     /// 隐藏窗口并保留控件状态，供再次打开时复用。
     pub fn hide(&self) {

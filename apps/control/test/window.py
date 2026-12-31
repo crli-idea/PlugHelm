@@ -273,7 +273,7 @@ def exercise(src, root):
     spec=yaml.safe_load(manifest.read_bytes())
     shutil.copy2(manifest,app)
     shutil.copy2(src/spec["entry"],app)
-    with sp.Popen([root/"plughelm.exe"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
+    with sp.Popen([root/"plughelm.exe", "--stdio"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         assert json.loads(request(proc,1,1))[0]["status"]=="ready"
         runtime=int(request(proc,2,2))
         assert not find("PlugHelm",runtime)
@@ -295,7 +295,7 @@ def exercise(src, root):
         time.sleep(.5)
     del spec["actions"]["settings"]
     (app/"plugin.yml").write_text(json.dumps(spec), encoding="utf8")
-    with sp.Popen([root/"plughelm.exe"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
+    with sp.Popen([root/"plughelm.exe", "--stdio"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         runtime=int(request(proc,1,2))
         request(proc,2,5,spec["id"]+"/show")
         main=wait(lambda:find("PlugHelm",runtime))

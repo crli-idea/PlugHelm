@@ -8,6 +8,8 @@
 - apps/launcher：独立托盘入口 App。
 - apps/update：[独立更新 App 与短生命周期助手](../apps/update/README.md)，只在更新系统组件时交接进程。
 - libs/sdk：可选 v1 调用端，解码 ABI 参数、封装请求缓冲区和返回码，不保存实例状态。
+- libs/app：可选的 Rust App 入口适配器和只读 LIST 数据模型；实例槽和具体动作由各 DLL 提供。
+- libs/storage：可选的单文件替换工具，供托盘配置和窗口缩放偏好复用。
 - libs/ui：可选原生 UI 辅助库，native/window_thread.rs 负责窗口线程、消息泵和后台任务回收。
 - release：发行组合、哈希清单和打包脚本，不参与 Core 运行。
 

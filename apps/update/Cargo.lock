@@ -130,6 +130,9 @@ dependencies = [
 [[package]]
 name = "dialog-layout"
 version = "0.1.0"
+dependencies = [
+ "plughelm-storage",
+]
 
 [[package]]
 name = "digest"
@@ -638,15 +641,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plughelm-app"
+version = "0.1.0"
+dependencies = [
+ "plughelm-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "plughelm-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "plughelm-storage"
+version = "0.1.0"
+
+[[package]]
 name = "plughelm-update"
-version = "0.4.1"
+version = "0.4.3"
 dependencies = [
  "dialog-layout",
- "plughelm-sdk",
+ "plughelm-app",
  "serde",
  "serde_json",
  "sha2",
@@ -1109,6 +1125,7 @@ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 name = "update-logic"
 version = "0.1.0"
 dependencies = [
+ "plughelm-app",
  "plughelm-sdk",
  "reqwest",
  "semver",

@@ -1,6 +1,6 @@
 # dialog-layout
 
-用 Rust 组合表单、网格和按钮栏，生成 Windows 原生对话框资源。只依赖 Rust 标准库，不需要宿主或消息循环。默认只计算布局；`win32-rc` 特性提供 Windows 资源输出。Windows 和 Linux 都能生成资源，窗口运行在 Windows。
+用 Rust 组合表单、网格和按钮栏，生成 Windows 原生对话框资源。默认布局只依赖 Rust 标准库，不需要宿主或消息循环。生成 Windows 资源时通过 Cargo 引用同仓库的 libs/storage，只有启用窗口独立 DPI 时才将其文件替换实现嵌入适配器。默认只计算布局；`win32-rc` 特性提供 Windows 资源输出。Windows 和 Linux 都能生成资源，窗口运行在 Windows。
 
 ## 在 Windows 原生 App 中直接使用
 
@@ -22,7 +22,7 @@ cargo test --manifest-path libs/ui/examples/native-app/Cargo.toml --locked
 
 ## 可选窗口线程
 
-`compile_app` 生成的对话框已提供 `ui::window_thread`，直接使用即可。自定义资源的 `compile_window` 按需引入：
+`compile_app` 生成的对话框已提供 `ui::window_thread`，直接使用即可。自定义资源的 compile_window 也生成相同的 dialog.rs；只用线程工具时可单独引入：
 
 ~~~rust
 pub mod window_thread {
@@ -30,11 +30,11 @@ pub mod window_thread {
 }
 ~~~
 
-`create_dialog` 加载调用方 DLL 内的对话框资源和可选图标。附属设置窗口可用 `form_message` 处理关闭、取消和确认，确认只通知所有者，是否保存由 App 决定。布局的 `form_buttons` 接收重置按钮编号及三项文案。
+`create_dialog` 加载调用方 DLL 内的对话框资源和可选图标。open_form 对已显示的窗口只激活，保留编辑状态；隐藏或未创建时先运行准备回调，成功后由调用方填充并显示。附属设置窗口可用 `form_message` 处理关闭、取消和确认，确认只通知所有者，是否保存由 App 决定。布局的 `form_buttons` 接收重置按钮编号及三项文案。
 
 自管窗口和库创建的对话框都可用 `window_thread::Controls(hwnd)` 设置子控件文字、可见性和可用性；调用方负责窗口生命周期。`mouse_point` 将消息中的有符号坐标还原成 POINT，不判断点击目标。控件编号、可用条件及点击逻辑由 App 决定。
 
-托盘用 `WindowThread::spawn`，按需显示的窗口用 `WindowThread::show` 复用同一个线程。创建成功后调用 `pump` 通知就绪，回调返回 true 表示已处理。保留 `WM_APP + 0x7d` 给关闭通知。窗口的普通关闭行为由 App 决定；停止时从其他线程调用 `close` 并等待窗口线程退出。单次后台操作可用 `Task`，完成时通知窗口，取结果或释放任务时等待线程结束。先取消业务操作，再释放任务和窗口。库不接收 Runtime 会话，不解释 App 动作。
+托盘用 `WindowThread::spawn`，按需显示的窗口用 `WindowThread::show` 复用同一个线程。创建成功后调用 `pump` 通知就绪，回调返回 true 表示已处理。保留 `WM_APP + 0x7d` 给关闭通知。窗口的普通关闭行为由 App 决定；停止时从其他线程调用 `close` 并等待窗口线程退出。单次后台操作可用 `Task`，完成时通知窗口，取结果或释放任务时等待线程结束。Task::launch 成功后才更新控件提示，Task::finish 将工作线程异常映射到调用方的错误类型。先取消业务操作，再释放任务和窗口。库不接收 Runtime 会话，不解释 App 动作。
 
 ## 已有窗口过程的应用
 
@@ -50,7 +50,7 @@ Cargo 构建目录中生成全部资源。不再运行 Python 或在源码中保
 
 ## 从一个独立窗口开始
 
-把本目录单独复制到开发环境，在该目录用支持 Rust 2024 的工具链执行：
+从仓库的 libs/ui 目录运行，或保留 libs/ui 与 libs/storage 的相对位置复制源码。在 libs/ui 下用支持 Rust 2024 的 Cargo 和 rustc 执行：
 
 ~~~sh
 cargo run --frozen --features win32-rc --example settings

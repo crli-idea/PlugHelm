@@ -72,7 +72,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     assert not (root/"config.yml").exists()
     calls=[(1,""),(2,""),(5,"test.a/ping"),(5,"test.a/no"),(5,"test.incomplete/ping"),(5,"test.b/ping"),(2,""),(4,"")]
     frames=b"".join(struct.pack(">2sBBII",b"PH",1,op,i,len(text))+text.encode() for i,(op,text) in enumerate(calls,1))
-    reply=sp.run([root/("plughelm"+exe)],input=frames,stdout=sp.PIPE,check=True,timeout=20).stdout
+    reply=sp.run([binary, "--stdio"],input=frames,stdout=sp.PIPE,check=True,timeout=20).stdout
     data=[]
     for seq,code in enumerate((128,128,128,255,255,128,128,128),1):
         tag,v,c,i,n=struct.unpack_from(">2sBBII",reply)
@@ -89,7 +89,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     assert [f.read_text() if f.exists() else "" for f in logs]==["123","123","",""]
     def statuses():
         query=struct.pack(">2sBBII",b"PH",1,1,1,0)
-        result=sp.run([root/("plughelm"+exe)],input=query,stdout=sp.PIPE,timeout=15,check=True)
+        result=sp.run([binary, "--stdio"],input=query,stdout=sp.PIPE,timeout=15,check=True)
         return json.loads(result.stdout[12:])
     moved=root/"plugins"/"renamed"
     (nested/"a").rename(moved)
@@ -108,7 +108,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
     assert {p["id"]:p["status"] for p in statuses()}==states
     assert (moved/"config.yml").read_text()=="private: a"
     assert (moved/"data"/"events.log").read_text()=="1231313"
-    with sp.Popen([binary], stdin=sp.PIPE, stdout=sp.PIPE) as p:
+    with sp.Popen([binary, "--stdio"], stdin=sp.PIPE, stdout=sp.PIPE) as p:
         assert any(app["id"]=="test.a" and app["status"]=="ready" for app in json.loads(call(p,1,1)))
         second=sp.run([binary], input=b"",capture_output=True,timeout=8)
         assert second.returncode != 0 and b"already_running" in second.stderr, second
@@ -118,9 +118,14 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
         shutil.rmtree(duplicate/"app")
         assert any(a["id"]=="test.a" and a["status"]=="ready" for a in json.loads(call(p,3,1)))
         call(p,4,5,"test.a/ping")
-        call(p,5,4)
+        shutil.copytree(moved/"app",duplicate/"app")
+        assert any(a['status']=='duplicate' for a in json.loads(call(p,5,1)))
+        call(p,6,5,'test.a/ping',False)
+        call(p,7,4)
         assert p.wait(8)==0
+    # Even a suspended instance must receive STOP on shutdown.
     assert (moved/"data"/"events.log").read_text()=="1231313123"
+    shutil.rmtree(duplicate/"app")
     assert {a["id"]:a["status"] for a in statuses()}==states
     print("PASS concurrent session rejected, same-session duplicate and recovery, restart")
     print("PASS nested groups, move, duplicate rejection, private data, uninstall and package swap")

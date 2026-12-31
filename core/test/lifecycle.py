@@ -153,7 +153,7 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
         rpc(4)
         assert p.wait(10)==0
     for case in ("normal","fail","slow"):
-        with sp.Popen([root/("plughelm"+exe)],cwd=root,stdin=sp.PIPE,stdout=sp.PIPE) as p:
+        with sp.Popen([root/("plughelm"+exe), "--stdio"],cwd=root,stdin=sp.PIPE,stdout=sp.PIPE) as p:
             try:
                 run(p,case)
             finally:

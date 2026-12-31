@@ -67,24 +67,13 @@ impl Dpi {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut tmp = self.file.as_os_str().to_owned();
-        tmp.push(format!(".{}.pending", std::process::id()));
-        let mut out = fs::File::create_new(&tmp)?;
-        let result = (|| {
-            use io::Write;
-            writeln!(out, "{value}")?;
-            out.sync_all()?;
-            drop(out);
+        plughelm_storage::replace(&self.file, format!("{value}\n").as_bytes(), || {
             if Self::load(self.file.clone())?.mode() != self.mode() {
                 return Err(io::Error::other("DPI 状态已被修改，请重启后重试。"));
             }
-            fs::rename(&tmp, &self.file)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        } else {
-            self.mode.set(next);
-        }
-        result
+            Ok(())
+        })?;
+        self.mode.set(next);
+        Ok(())
     }
 }
