@@ -20,9 +20,13 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git libssl3 libsqlite3-0 libbz2-1.0 libffi8 liblzma5
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@v7
         with:
-          python-version: '3.12'
+          enable-cache: false
+      - name: Install container-native Python
+        run: |
+          uv python install 3.12
+          dirname "$(uv python find --managed-python 3.12)" >> "$GITHUB_PATH"
       - name: Install Rust in container
         shell: bash
         run: |
@@ -34,8 +38,10 @@ jobs:
           persist-credentials: false
       - name: Build Linux Core
         run: |
-          rustc --version
-          python3 --version
+          trap 'echo "::error::Tool setup failed at line $LINENO: $BASH_COMMAND"' ERR
+          rustc --version 2>&1 | sed 's/^/::notice::/'
+          python3 --version 2>&1 | sed 's/^/::notice::/'
+          trap - ERR
           cargo build --release --locked --manifest-path core/Cargo.toml 2>&1 | tee /tmp/build.log || {
             tail -15 /tmp/build.log | sed 's/^/::error::/'
             exit 1
