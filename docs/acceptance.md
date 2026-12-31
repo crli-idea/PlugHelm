@@ -18,5 +18,6 @@
 - Core 在隔离目录、无 apps/、无外部仓库和无个人配置时独立构建并启动。
 - 未知清单、缺失入口、平台不符、ABI 不符和重复 ID 都有可见状态，且不阻塞其他 App。
 - 清单变更、重复或删除后刷新，检查直接动作、能力动作和查询均不可调用；恢复后再次刷新可用，暂停路由时退出仍执行清理。动作路由、能力唯一提供者、多提供者冲突、查询、停止、清理失败和重新启动分别用真实进程样例验证。
+- Linux 使用 Docker 中的 Ubuntu 22.04 x64。容器内装好 Rust、C 编译器及 Python，设置临时 CARGO_TARGET_DIR；执行 cargo build --release --locked --manifest-path core/Cargo.toml 后，分别将构建出的 release 目录传给 core/test/native.py、context.py 和 lifecycle.py，并运行 core/test/empty_core.py 验证无插件独立启动。源码与测试产物分开，禁止在容器中挂载个人安装目录。
 - Windows 与 Ubuntu 22.04 x64 分别构建；Windows 整套稳定空闲专用工作集按 PID 去重后不超过 100,000,000 字节。
 - 更新若单独实现，必须验证停止目标、临时下载、包内容和哈希、原子替换、保留配置数据和失败回滚；这些测试不属于 Core 验收。
