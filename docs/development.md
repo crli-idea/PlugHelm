@@ -12,7 +12,7 @@ Core 必须能在没有 apps/、外部仓库、SDK、通用库和个人配置时
 
 界面与业务分离：业务先做无界面测试，界面只负责输入、展示、调用业务接口。文件读写、网络请求、状态解释、安装和回滚由业务层负责；业务层不得反向依赖窗口。窗口按需创建，关闭默认隐藏，停止时释放窗口、线程、回调和定时器。
 
-三个官方窗口 App 将无界面业务放在各自的 `logic/` 包，入口和窗口单向引用它。业务测试可从 App 目录执行 `cargo test --manifest-path logic/Cargo.toml --locked`。完整测试用 `cargo test --workspace --locked`。业务包不单独部署，外部 App 无须采用相同源码布局。
+官方窗口 App 将无界面业务放在各自的 `logic/` 包，入口和窗口单向引用它。业务测试可从 App 目录执行 `cargo test --manifest-path logic/Cargo.toml --locked`。完整测试用 `cargo test --workspace --locked`。业务包不单独部署，外部 App 无须采用相同源码布局。
 
 官方 App 与公共库的合计目标为 2,000 行。用 `python -B core/test/review.py --budget` 按同一口径统计 apps/、libs/ 的手写 Rust（含布局、助手和示例，排除测试目录、测试模块和生成文件）；超额返回非零。不得把业务转移进 Core 或通过更换统计范围达标。
 

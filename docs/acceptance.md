@@ -3,7 +3,7 @@
 ## 先验架构，再验功能
 
 1. 使用 Python 3.11+、Rust 2024 工具链和 rust-analyzer、rust-src（rustup component add rust-analyzer rust-src）。先跑 `python -B core/test/boundaries.py` 和 `python -B core/test/test_boundaries.py`。再在 Windows Rust 构建环境运行 `python -B core/test/compiled.py` 和 `python -B core/test/modules.py`。任一失败即阻断验收。修改检查规则时必须有合法对照和能被拒绝的隔离反例。检查通过只证明覆盖的规则成立。
-2. 对受影响 App 跑 `python -B core/test/review.py apps/update`（替换为实际目录）。跨 App 修改时把相关目录传给同一次检查，才能比较不同 App 的重复函数体。运行 `python -B core/test/review.py --budget` 单独核对 2,000 行总目标。逐项复核改动涉及的重复实现、依赖方向、UI 职责及规模。300 行和 40 行是审查触发值；超过时必须具体说明为何不能删除或复用、职责如何隔离，否则不通过。不能把 REVIEW 当作 PASS。未涉及的模块不要求陪跑。
+2. 对受影响 App 跑 `python -B core/test/review.py apps/control`（替换为实际目录）。跨 App 修改时把相关目录传给同一次检查，才能比较不同 App 的重复函数体。运行 `python -B core/test/review.py --budget` 单独核对 2,000 行总目标。逐项复核改动涉及的重复实现、依赖方向、UI 职责及规模。300 行和 40 行是审查触发值；超过时必须具体说明为何不能删除或复用、职责如何隔离，否则不通过。不能把 REVIEW 当作 PASS。未涉及的模块不要求陪跑。
 3. 单独记录行为验证：先无界面业务，再按影响范围验证真实进程、界面绑定及退出清理。交付时列明架构结论、行为结论和未覆盖项。功能通过不能覆盖架构失败。
 
 ## 如何验证架构检查本身
@@ -20,4 +20,5 @@
 - 清单变更、重复或删除后刷新，检查直接动作、能力动作和查询均不可调用；恢复后再次刷新可用，暂停路由时退出仍执行清理。动作路由、能力唯一提供者、多提供者冲突、查询、停止、清理失败和重新启动分别用真实进程样例验证。
 - Linux 使用 Docker 中的 Ubuntu 22.04 x64。容器内装好 Rust、C 编译器及 Python，设置临时 CARGO_TARGET_DIR；执行 cargo build --release --locked --manifest-path core/Cargo.toml 后，分别将构建出的 release 目录传给 core/test/native.py、context.py 和 lifecycle.py，并运行 core/test/empty_core.py 验证无插件独立启动。源码与测试产物分开，禁止在容器中挂载个人安装目录。
 - Windows 与 Ubuntu 22.04 x64 分别构建；Windows 整套稳定空闲专用工作集按 PID 去重后不超过 100,000,000 字节。
-- 更新若单独实现，必须验证停止目标、临时下载、包内容和哈希、原子替换、保留配置数据和失败回滚；这些测试不属于 Core 验收。
+- 发行端用 Python 3.11+ 和 PyYAML 运行 python -B release/test_tree.py。核对 index.yml 覆盖所有 ZIP，整包 SHA-256 与下载字节一致，改动一个字节后不匹配。检查单选叶子仍保留完整父路径。
+- 更新若单独实现，必须验证停止目标、临时下载、解压前整包校验、包内容、原子替换、保留配置数据和失败回滚；这些测试不属于 Core 验收。

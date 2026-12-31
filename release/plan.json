@@ -1,6 +1,6 @@
 {
 	"repo": "PlugHelm",
-	"version": "0.4.3",
+	"version": "0.4.4",
 	"core": {
 		"id": "plughelm.core",
 		"source": "github:crli-idea/PlugHelm",
@@ -10,24 +10,6 @@
 		"plughelm.exe",
 		"plughelm-runtime.exe"
 	],
-	"groups": {
-		"PlugHelm": "PlugHelm",
-		"PlugHelm/system": "系统"
-	},
-	"apps": {
-		"apps/control": {
-			"path": "PlugHelm/control"
-		},
-		"apps/launcher": {
-			"path": "PlugHelm/launcher"
-		},
-		"apps/update": {
-			"path": "PlugHelm/system/update",
-			"extra": [
-				"update-helper.exe"
-			]
-		}
-	},
 	"build": [
 		"core"
 	]

@@ -1,0 +1,7 @@
+name: PlugHelm
+path: PlugHelm
+children:
+  - path: control
+    manifest: apps/control/plugin.yml
+  - path: launcher
+    manifest: apps/launcher/plugin.yml

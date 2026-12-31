@@ -48,6 +48,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python -B core/test/modules.py
           if ($LASTEXITCODE) { exit 1 }
+          python -B release/test_tree.py
+          if ($LASTEXITCODE) { exit 1 }
           python release/package.py $env:VERSION
       - name: Publish
         env:

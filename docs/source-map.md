@@ -6,7 +6,6 @@
 - core/test：通用 C 样例的隔离行为测试；boundaries.py 检查源码和清单，compiled.py 核对构建依赖和编译输入，modules.py 检查跨模块符号引用，functions.py 复用该索引与 review.py 的函数范围生成[函数报告](development.md)。
 - apps/control：独立管理窗口 App。
 - apps/launcher：独立托盘入口 App。
-- apps/update：[独立更新 App 与短生命周期助手](../apps/update/README.md)，只在更新系统组件时交接进程。
 - libs/sdk：可选 v1 调用端，解码 ABI 参数、封装请求缓冲区和返回码，不保存实例状态。
 - libs/app：可选的 Rust App 入口适配器和只读 LIST 数据模型；实例槽和具体动作由各 DLL 提供。
 - libs/storage：可选的单文件替换工具，供托盘配置和窗口缩放偏好复用。
