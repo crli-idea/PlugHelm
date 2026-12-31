@@ -2,7 +2,7 @@ name: PlugHelm-Base
 sources:
   base:
     repository: crli-idea/PlugHelm
-    tag: v0.4.1
+    tag: v0.4.2
 apps:
 - id: plughelm.control
   version: 0.4.1

@@ -2,7 +2,7 @@ name: PlugHelm-Desktop
 sources:
   base:
     repository: crli-idea/PlugHelm
-    tag: v0.4.1
+    tag: v0.4.2
   desktop:
     repository: crli-idea/TrayGroups
     tag: v4.0.1

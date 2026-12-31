@@ -15,12 +15,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: rustup component add rust-analyzer rust-src
-      - name: Architecture boundaries and counterexamples
-        shell: bash
-        run: |
-          python -B core/test/test_boundaries.py
-          python -B core/test/boundaries.py
       - name: Prepare
         run: |
           $ref = $env:GITHUB_REF_NAME
@@ -30,11 +24,25 @@ jobs:
           if ($plan.version -ne $version) { throw "Tag $version does not match release/plan.json $($plan.version)" }
           "VERSION=$version" >> $env:GITHUB_ENV
           python -m pip install --disable-pip-version-check pyyaml
-      - name: Build release
+      - name: Verify release on Windows and build
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          rustup update stable --no-self-update
+          rustup component add rust-analyzer rust-src
+          if ($LASTEXITCODE) { exit 1 }
+          $env:PYTHONUTF8 = '1'
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          $report = python -B core/test/test_boundaries.py 2>&1
+          $testCode = $LASTEXITCODE
+          $report | ForEach-Object { Write-Host $_ }
+          if ($testCode) {
+            $report | Select-String '^(FAIL|ERROR|AssertionError|ValueError|error:|subprocess.CalledProcessError)' | ForEach-Object { Write-Host "::error::$_" }
+            exit $testCode
+          }
+          python -B core/test/boundaries.py
+          if ($LASTEXITCODE) { exit 1 }
+          python -B core/test/functions.py --check-docs
           if ($LASTEXITCODE) { exit 1 }
           python -B core/test/compiled.py
           if ($LASTEXITCODE) { exit 1 }
