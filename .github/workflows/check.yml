@@ -20,6 +20,9 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential ca-certificates curl git libssl3 libsqlite3-0 libbz2-1.0 libffi8 liblzma5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
@@ -33,9 +36,11 @@ jobs:
           set -eo pipefail
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt,rust-analyzer,rust-src
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      - name: Rust formatting
+        shell: bash
+        run: |
+          rustfmt --version
+          git -c safe.directory="$GITHUB_WORKSPACE" ls-files -z -- '*.rs' ':!plugins/**' | xargs -0 -r rustfmt --edition 2024 --check --config skip_children=true
       - name: Build Linux Core
         run: |
           trap 'echo "::error::Tool setup failed at line $LINENO: $BASH_COMMAND"' ERR
@@ -59,11 +64,6 @@ jobs:
           python3 -B core/test/test_boundaries.py
           python3 -B core/test/boundaries.py
           python3 -B core/test/functions.py --check-docs
-      - name: Rust formatting
-        shell: bash
-        run: |
-          rustfmt --version
-          git ls-files -z -- '*.rs' ':!plugins/**' | xargs -0 -r rustfmt --edition 2024 --check --config skip_children=true
   compiled-boundaries:
     runs-on: windows-2022
     steps:
