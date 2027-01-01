@@ -1,0 +1,10 @@
+id: echo
+name: Echo
+version: 1.0.0
+kind: library
+platform: linux
+arch: x86_64
+abi: 1
+entry: libecho_plugin.so
+actions:
+    ping: Ping

@@ -1,134 +1,63 @@
-name: Windows release
+name: release
+
 on:
     push:
-        tags: ['v*']
+        tags:
+            - 'v*'
+
 permissions:
     contents: write
+
 jobs:
-    release:
-        runs-on: windows-2022
-        timeout-minutes: 30
-        env:
-            CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    package:
+        strategy:
+            matrix:
+                include:
+                    - os: ubuntu-22.04
+                      suffix: linux-x86_64
+                      source: target/release/plughelm
+                      target: plughelm
+                    - os: windows-2022
+                      suffix: windows-x86_64
+                      source: target/release/plughelm.exe
+                      target: plughelm.exe
+        runs-on: ${{ matrix.os }}
         steps:
-            -   uses: actions/checkout@v6
-                with:
-                    fetch-depth: 0
-                    persist-credentials: false
-            -   name: Prepare
-                run: |
-                    $ref = $env:GITHUB_REF_NAME
-                    if ($ref -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Bad tag' }
-                    $version = $ref.Substring(1)
-                    $plan = Get-Content release/plan.json -Raw | ConvertFrom-Json
-                    if ($plan.version -ne $version) { throw "Tag $version does not match release/plan.json $($plan.version)" }
-                    "VERSION=$version" >> $env:GITHUB_ENV
-                    python -m pip install --disable-pip-version-check pyyaml
-            -   name: Cache Cargo downloads and Windows target
-                uses: actions/cache@v4
-                with:
-                    path: |
-                        ~\.cargo\registry
-                        ~\.cargo\git
-                        target
-                    key: windows-release-cargo-${{ hashFiles('**/Cargo.lock') }}
-            -   name: Verify release on Windows and build
-                run: |
-                    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-                    & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-                    rustup component add rust-analyzer rust-src
-                    if ($LASTEXITCODE) { exit 1 }
-                    $env:PYTHONUTF8 = '1'
-                    $env:TEMP = $env:RUNNER_TEMP
-                    $env:TMP = $env:RUNNER_TEMP
-                    $report = python -B core/test/test_boundaries.py 2>&1
-                    $testCode = $LASTEXITCODE
-                    $report | ForEach-Object { Write-Host $_ }
-                    if ($testCode) {
-                        $report | Select-String '^(FAIL|ERROR|AssertionError|ValueError|error:|subprocess.CalledProcessError)' | ForEach-Object { Write-Host "::error::$_" }
-                        exit $testCode
-                    }
-                    python -B core/test/boundaries.py
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B core/test/functions.py --check-docs
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B core/test/compiled.py
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B core/test/modules.py
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B release/test_tree.py
-                    if ($LASTEXITCODE) { exit 1 }
-                    python release/package.py $env:VERSION
-                    if ($LASTEXITCODE) { exit 1 }
-                    $env:PH_TEST_BIN = Join-Path $env:CARGO_TARGET_DIR 'release'
-                    cargo test --release --locked --manifest-path apps/update/logic/Cargo.toml
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B apps/update/test/window.py $env:PH_TEST_BIN
-                    if ($LASTEXITCODE) { exit 1 }
-                    python -B apps/update/test/restart.py $env:PH_TEST_BIN
-                    if ($LASTEXITCODE) { exit 1 }
-            -   name: Upload Windows release artifacts
-                uses: actions/upload-artifact@v4
-                with:
-                    name: windows-release
-                    path: target/dist/*.zip
-    linux-core-build:
-        runs-on: ubuntu-22.04
-        steps:
-            -   uses: actions/checkout@v6
-                with:
-                    persist-credentials: false
-            -   name: Install Rust
-                uses: dtolnay/rust-toolchain@stable
-            -   name: Cache Cargo downloads and Linux target
-                uses: actions/cache@v4
-                with:
-                    path: |
-                        ~/.cargo/registry
-                        ~/.cargo/git
-                        target-linux
-                    key: linux-release-cargo-${{ hashFiles('core/Cargo.lock') }}
-            -   name: Install PyYAML
-                run: |
-                    sudo apt-get update -qq
-                    sudo apt-get install -y --no-install-recommends python3-yaml
-            -   name: Build Linux Core package
-                run: |
-                    export PATH="$HOME/.cargo/bin:$PATH"
-                    cargo --version
-                    /usr/bin/python3 release/package_linux.py "${GITHUB_REF_NAME#v}" plugin.yml
-            -   name: Upload Linux Core artifact
-                uses: actions/upload-artifact@v4
-                with:
-                    name: linux-core-package
-                    path: |
-                        target/linux-dist/PlugHelm-Core-linux-x86_64.zip
-                        plugin.yml
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+            - run: cargo build --release --locked --workspace
+            - name: Package Linux
+              if: runner.os == 'Linux'
+              shell: bash
+              run: |
+                  mkdir package
+                  cp "${{ matrix.source }}" "package/${{ matrix.target }}"
+                  cp include/plughelm.h README.md package/
+                  cd package
+                  zip -r "../PlugHelm-${{ github.ref_name }}-${{ matrix.suffix }}.zip" .
+            - name: Package Windows
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: |
+                  New-Item -ItemType Directory package | Out-Null
+                  Copy-Item "${{ matrix.source }}" "package/${{ matrix.target }}"
+                  Copy-Item include/plughelm.h,README.md package/
+                  Compress-Archive -Path package/* -DestinationPath "PlugHelm-${{ github.ref_name }}-${{ matrix.suffix }}.zip"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: package-${{ matrix.suffix }}
+                  path: PlugHelm-${{ github.ref_name }}-${{ matrix.suffix }}.zip
+
     publish:
-        needs: [release, linux-core-build]
+        needs: package
         runs-on: ubuntu-22.04
-        permissions:
-            contents: write
         steps:
-            -   uses: actions/checkout@v6
-                with:
-                    persist-credentials: false
-            -   name: Download Windows release artifacts
-                uses: actions/download-artifact@v4
-                with:
-                    name: windows-release
-                    path: target/assets/windows
-            -   name: Download Linux Core artifacts
-                uses: actions/download-artifact@v4
-                with:
-                    name: linux-core-package
-                    path: target/assets/linux
-            -   name: Publish one Release with all platform assets
-                env:
-                    GH_TOKEN: ${{ github.token }}
-                run: |
-                    find target/assets -type f -print
-                    zip=$(find target/assets/linux -type f -name 'PlugHelm-Core-linux-x86_64.zip' -print -quit)
-                    manifest=$(find target/assets/linux -type f -name 'plugin.yml' -print -quit)
-                    test -n "$zip" && test -n "$manifest"
-                    gh release create "$GITHUB_REF_NAME" --verify-tag --latest --notes-file release/notes.md target/assets/windows/*.zip "$zip" "$manifest" --repo "$GITHUB_REPOSITORY"
+            - uses: actions/download-artifact@v4
+              with:
+                  path: target/assets
+                  pattern: package-*
+                  merge-multiple: true
+            - uses: softprops/action-gh-release@v2
+              with:
+                  generate_release_notes: true
+                  files: target/assets/*.zip

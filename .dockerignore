@@ -1,8 +1,0 @@
-*
-!core/
-!core/**
-core/target/
-core/**/target/
-core/**/target/**
-!docker/
-!docker/**

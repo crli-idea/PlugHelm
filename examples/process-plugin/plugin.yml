@@ -1,0 +1,10 @@
+id: process-echo
+name: Process Echo
+version: 1.0.0
+kind: process
+platform: linux
+arch: x86_64
+protocol: 1
+entry: process-plugin
+actions:
+    ping: Ping

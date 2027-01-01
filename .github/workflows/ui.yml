@@ -1,0 +1,36 @@
+name: management-ui
+
+on:
+    push:
+    pull_request:
+
+jobs:
+    static:
+        runs-on: ubuntu-22.04
+        steps:
+            -   uses: actions/checkout@v4
+            -   name: Validate Web renderer files
+                shell: bash
+                run: |
+                    test -f ui/web/index.html
+                    test -f ui/web/app.js
+                    test -f ui/web/styles.css
+                    python3 - <<'PY'
+                    from pathlib import Path
+
+                    files = [
+                        Path("ui/web/index.html"),
+                        Path("ui/web/app.js"),
+                        Path("ui/web/styles.css"),
+                        Path("ui/README.md"),
+                        Path("ui/renderer-contract.md"),
+                        Path("docs/traygroups-migration.md"),
+                    ]
+                    for path in files:
+                        data = path.read_bytes()
+                        assert b"\t" not in data, f"tab character in {path}"
+                        assert data.endswith(b"\n"), f"missing final newline in {path}"
+                    assert b"plugin.json" not in Path("ui/README.md").read_bytes()
+                    assert b"plugin.json" not in Path("docs/traygroups-migration.md").read_bytes()
+                    print("management UI assets validated")
+                    PY

@@ -1,29 +1,11 @@
-[workspace]
-
 [package]
-name = "plughelm-core"
-version = "0.5.0"
-edition = "2024"
-publish = false
+name = "plughelm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-plughelm-tree = { path = "contract" }
-libloading = "0.8"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde_yaml_ng = "0.10"
-
-[lib]
-name = "plughelm_protocol"
-path = "protocol/lib.rs"
-
-[[bin]]
-name = "plughelm"
-path = "manager/main.rs"
-
-[[bin]]
-name = "plughelm-runtime"
-path = "runtime/main.rs"
-
-[profile.release]
-strip = true
+libloading.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true

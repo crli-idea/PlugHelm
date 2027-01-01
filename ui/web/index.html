@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>PlugHelm 管理</title>
+        <link rel="stylesheet" href="styles.css">
+    </head>
+    <body>
+        <main class="shell">
+            <header class="topbar">
+                <div>
+                    <p class="eyebrow">PLUGHELM</p>
+                    <h1>插件管理</h1>
+                </div>
+                <div class="connection" id="connection-status">未连接</div>
+            </header>
+
+            <section class="toolbar" aria-label="控制">
+                <button id="refresh" type="button">刷新</button>
+                <button id="clear-log" type="button" class="quiet">清空 Debug</button>
+                <button id="copy-log" type="button" class="quiet">复制 Debug</button>
+            </section>
+
+            <section class="notice" id="notice" role="status" aria-live="polite"></section>
+
+            <section class="content">
+                <div>
+                    <div class="section-heading">
+                        <h2>插件</h2>
+                        <span id="plugin-count">0</span>
+                    </div>
+                    <div class="plugin-list" id="plugin-list"></div>
+                </div>
+
+                <aside class="debug-panel">
+                    <div class="section-heading">
+                        <h2>Debug</h2>
+                        <span>本会话</span>
+                    </div>
+                    <pre id="debug-log" aria-live="polite"></pre>
+                </aside>
+            </section>
+        </main>
+        <script src="app.js"></script>
+    </body>
+</html>

@@ -1,9 +1,7 @@
-target/
-/plugins/*
-!/plugins/README.md
-/config.yml
-/.manager.lock
-/data/
-/backup/
-/Captures/
+/target/
 *.log
+*.so
+*.dll
+*.dylib
+/plugins/TrayGroups/
+/plugins/NetDesk/
