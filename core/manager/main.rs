@@ -180,6 +180,7 @@ fn run(root: &Path) -> io::Result<()> {
     result
 }
 
+/// Resolve the installation root, record the final session result, and expose the process exit code.
 fn main() -> io::Result<()> {
     let root = catalog::root()?;
     let result = run(&root);

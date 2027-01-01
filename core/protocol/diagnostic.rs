@@ -40,6 +40,7 @@ pub fn record(component: &str, event: &str, detail: impl AsRef<str>) {
     }
 }
 
+/// Keep one diagnostic event on one physical line without escaping useful text.
 fn field(value: &str) -> String {
     value
         .chars()
