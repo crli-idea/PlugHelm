@@ -67,15 +67,11 @@ jobs:
                     if ($LASTEXITCODE) { exit 1 }
                     python -B apps/update/test/restart.py $env:PH_TEST_BIN
                     if ($LASTEXITCODE) { exit 1 }
-            -   name: Publish
-                env:
-                    GH_TOKEN: ${{ github.token }}
-                run: |
-                    if (!(Test-Path target/dist/plugin.yml)) { throw 'target/dist/plugin.yml is required' }
-                    if (@(Get-ChildItem target/dist -Filter '*.zip' -File).Count -eq 0) { throw 'at least one ZIP is required' }
-                    $assets = (Get-ChildItem target/dist -File).FullName
-                    gh release create "v$env:VERSION" --verify-tag --latest --notes-file release/notes.md @assets 2>&1 | ForEach-Object { Write-Host "::notice::$_" }
-                    exit $LASTEXITCODE
+            -   name: Upload Windows release artifacts
+                uses: actions/upload-artifact@v4
+                with:
+                    name: windows-release
+                    path: target/dist/*.zip
     linux-core-build:
         runs-on: ubuntu-22.04
         steps:
@@ -108,23 +104,31 @@ jobs:
                     path: |
                         target/linux-dist/PlugHelm-Core-linux-x86_64.zip
                         plugin.yml
-    linux-core-upload:
+    publish:
         needs: [release, linux-core-build]
         runs-on: ubuntu-22.04
         permissions:
             contents: write
         steps:
-            -   name: Download Linux Core artifact
+            -   uses: actions/checkout@v6
+                with:
+                    persist-credentials: false
+            -   name: Download Windows release artifacts
+                uses: actions/download-artifact@v4
+                with:
+                    name: windows-release
+                    path: target/assets/windows
+            -   name: Download Linux Core artifacts
                 uses: actions/download-artifact@v4
                 with:
                     name: linux-core-package
-                    path: target/release
-            -   name: Upload Linux Core package and manifest
+                    path: target/assets/linux
+            -   name: Publish one Release with all platform assets
                 env:
                     GH_TOKEN: ${{ github.token }}
                 run: |
-                    find target/release -type f -maxdepth 3 -print
-                    zip=$(find target/release -type f -name 'PlugHelm-Core-linux-x86_64.zip' -print -quit)
-                    manifest=$(find target/release -type f -name 'plugin.yml' -print -quit)
+                    find target/assets -type f -print
+                    zip=$(find target/assets/linux -type f -name 'PlugHelm-Core-linux-x86_64.zip' -print -quit)
+                    manifest=$(find target/assets/linux -type f -name 'plugin.yml' -print -quit)
                     test -n "$zip" && test -n "$manifest"
-                    gh release upload "$GITHUB_REF_NAME" "$zip" "$manifest" --clobber --repo "$GITHUB_REPOSITORY"
+                    gh release create "$GITHUB_REF_NAME" --verify-tag --latest --notes-file release/notes.md target/assets/windows/*.zip "$zip" "$manifest" --repo "$GITHUB_REPOSITORY"
