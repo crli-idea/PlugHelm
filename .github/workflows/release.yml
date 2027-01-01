@@ -98,14 +98,13 @@ jobs:
             -   name: Install PyYAML
                 run: |
                     sudo apt-get update -qq
-                    sudo apt-get install -y --no-install-recommends python3-pip
-                    python3 -m pip install --break-system-packages --disable-pip-version-check pyyaml
+                    sudo apt-get install -y --no-install-recommends python3-yaml
             -   name: Download Release manifest
                 env:
                     GH_TOKEN: ${{ github.token }}
                 run: gh release download "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --pattern plugin.yml --dir target/release
             -   name: Build Linux Core package
-                run: python3 release/package_linux.py "${GITHUB_REF_NAME#v}" target/release/plugin.yml
+                run: /usr/bin/python3 release/package_linux.py "${GITHUB_REF_NAME#v}" target/release/plugin.yml
             -   name: Upload Linux Core package and manifest
                 env:
                     GH_TOKEN: ${{ github.token }}
