@@ -3,6 +3,7 @@ use super::{Instance, invoke};
 use plughelm_protocol::{
     Reply,
     catalog::{self, Package},
+    diagnostic,
 };
 use std::{
     collections::BTreeMap,
@@ -97,6 +98,11 @@ pub fn start(pkg: &Package) -> Reply {
         ),
         Err(error) => (State::Failed, Err(error)),
     };
+    diagnostic::record(
+        "runtime",
+        if result.is_ok() { "plugin_started" } else { "plugin_start_failed" },
+        format!("id={} error={:?}", pkg.id, result.as_ref().err()),
+    );
     LIVE.lock().unwrap().get_mut(&pkg.id).unwrap().1 = state;
     result
 }
@@ -124,6 +130,11 @@ pub(super) fn stop(id: &str) -> Reply {
         // STOP failed: its workers may still execute code from this module.
         State::Quarantined { _pinned: instance }
     };
+    diagnostic::record(
+        "runtime",
+        if result.is_ok() { "plugin_stopped" } else { "plugin_stop_failed" },
+        format!("id={id} error={:?}", result.as_ref().err()),
+    );
     LIVE.lock().unwrap().get_mut(id).unwrap().1 = state;
     result.map_err(|_| "cleanup_failed")
 }
@@ -152,6 +163,7 @@ pub fn finish() -> Reply {
         .values()
         .any(|(_, s)| matches!(s, State::Quarantined { .. }))
     {
+        diagnostic::record("runtime", "cleanup_failed", "plugin remained quarantined");
         return Err("cleanup_failed");
     }
     Ok(String::new())

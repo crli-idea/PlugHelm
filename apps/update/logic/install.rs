@@ -230,7 +230,10 @@ impl Job {
                     {
                         let name = file.as_str().context("文件名无效")?;
                         ensure!(
-                            component(name) && name.ends_with(".exe") && dir.join(name).is_file(),
+                            component(name)
+                                && (std::env::consts::EXE_SUFFIX.is_empty()
+                                    || name.ends_with(std::env::consts::EXE_SUFFIX))
+                                && dir.join(name).is_file(),
                             "缺少核心程序"
                         );
                         let dest = destination(&root, Path::new(name))?;

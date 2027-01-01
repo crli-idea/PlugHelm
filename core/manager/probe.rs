@@ -1,4 +1,4 @@
-use plughelm_protocol::{EXIT, HELLO, Reply, request};
+use plughelm_protocol::{EXIT, HELLO, Reply, diagnostic, request};
 use std::{
     env::consts::EXE_SUFFIX,
     io,
@@ -20,28 +20,57 @@ pub struct Runtime {
 impl Runtime {
     /// 启动子进程并通过独占管道握手，确认协议可用后才交给会话。
     pub fn spawn(root: &Path, standalone: bool) -> io::Result<Self> {
-        let mut child = Command::new(root.join(format!("plughelm-runtime{EXE_SUFFIX}")))
+        let executable = root.join(format!("plughelm-runtime{EXE_SUFFIX}"));
+        let mut child = Command::new(&executable)
             .arg(if standalone { "--run" } else { "--stdio" })
             .env("PH_MANAGER_EXE", std::env::current_exe()?)
             .env("PH_MANAGER_PID", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| {
+                diagnostic::record(
+                    "manager",
+                    "runtime_spawn_failed",
+                    format!("path={} error={error}", executable.display()),
+                );
+                error
+            })?;
+        diagnostic::record(
+            "manager",
+            "runtime_spawned",
+            format!("pid={} standalone={standalone}", child.id()),
+        );
         let mut output = child.stdin.take().unwrap();
         let mut input = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::sync_channel::<(u8, String)>(1);
         let (send, replies) = mpsc::channel();
-        thread::Builder::new().spawn(move || {
-            for id in 1..=u32::MAX {
-                let Ok((op, payload)) = rx.recv() else { break };
-                let Ok(reply) = request(&mut input, &mut output, id, op, &payload) else {
-                    break;
-                };
-                if send.send(reply).is_err() || op == EXIT {
-                    break;
+        let log_root = root.to_owned();
+        thread::Builder::new()
+            .spawn(move || {
+                for id in 1..=u32::MAX {
+                    let Ok((op, payload)) = rx.recv() else { break };
+                    let reply = match request(&mut input, &mut output, id, op, &payload) {
+                        Ok(reply) => reply,
+                        Err(error) => {
+                            diagnostic::write(
+                                &log_root,
+                                "manager",
+                                "runtime_pipe_error",
+                                &format!("op={op} error={error}"),
+                            );
+                            break;
+                        }
+                    };
+                    if send.send(reply).is_err() || op == EXIT {
+                        break;
+                    }
                 }
-            }
-        })?;
+            })
+            .map_err(|error| {
+                diagnostic::record("manager", "runtime_thread_failed", error.to_string());
+                error
+            })?;
         let mut runtime = Self {
             child,
             sender: Some(tx),
@@ -49,6 +78,11 @@ impl Runtime {
         };
         if runtime.call(HELLO, "") != Ok(runtime.child.id().to_string()) {
             // No modules have been loaded at this point.
+            diagnostic::record(
+                "manager",
+                "runtime_handshake_failed",
+                runtime.child.id().to_string(),
+            );
             runtime.sender.take();
             let _ = runtime.child.kill();
             runtime.child.wait()?;
@@ -73,11 +107,20 @@ impl Runtime {
 
     /// 限制往返等待时间；超时后断开连接，防止迟到的回复串入下一次请求。
     fn exchange(&mut self, op: u8, payload: &str, timeout: Duration) -> Reply {
-        let pipe = self.sender.as_ref().ok_or("runtime_unavailable")?;
-        if pipe.try_send((op, payload.into())).is_ok()
-            && let Ok(reply) = self.replies.recv_timeout(timeout)
-        {
+        let Some(pipe) = self.sender.as_ref() else {
+            diagnostic::record("manager", "runtime_disconnected", format!("op={op} sender_missing"));
+            return Err("runtime_unavailable");
+        };
+        if pipe.try_send((op, payload.into())).is_err() {
+            diagnostic::record("manager", "runtime_disconnected", format!("op={op}"));
+        } else if let Ok(reply) = self.replies.recv_timeout(timeout) {
             return reply;
+        } else {
+            diagnostic::record(
+                "manager",
+                "runtime_timeout",
+                format!("op={op} timeout_ms={}", timeout.as_millis()),
+            );
         }
         // A late response must never satisfy a later request.
         self.sender.take();
@@ -95,13 +138,20 @@ impl Runtime {
             if let Ok(Some(status)) = self.child.try_wait() {
                 ack?;
                 return if status.success() {
+                    diagnostic::record("manager", "runtime_stopped", format!("pid={pid}"));
                     Ok(pid)
                 } else {
+                    diagnostic::record(
+                        "manager",
+                        "runtime_exit_failed",
+                        format!("pid={pid} status={status}"),
+                    );
                     Err("runtime_unavailable")
                 };
             }
             thread::sleep(Duration::from_millis(10));
         }
+        diagnostic::record("manager", "runtime_shutdown_timeout", format!("pid={pid}"));
         Err("shutdown_timeout")
     }
 }

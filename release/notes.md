@@ -1,7 +1,7 @@
-# PlugHelm · v0.6.0 · Windows x64 / Linux Docker
+# PlugHelm · v0.7.0 · Windows x64 / Linux x86_64
 
-完整便携包供全新目录运行：解压后打开 plughelm.exe。含应用管理、托盘入口和安装与更新。已选应用在 data/plugin.yml，程序在 plugins/，个人设置和资源在 data/。请勿用便携包覆盖已有数据。
+本版本同时发布 Windows x64 Core 和 Linux x86_64 Core。更新器根据当前 `platform + arch` 选择对应的 Core 包；不匹配当前平台的插件不会启动。
 
-Release 附件 plugin.yml 是递归展开的总清单，包含各节点独立版本、相对路径和整包 SHA-256。独立更新某个插件只替换相应子树；整组更新按组包替换，可能包含旧版子插件或移除成员。
+Core 现在会把会话诊断写入 `data/logs/plughelm.log`，包括 Runtime 启动、握手、插件加载失败、管道断开、超时和清理失败。遇到“启动失败或已断开”时，退出程序后复制这个文件即可排查。
 
-本版为可运行节点加入显式 platform、arch、abi 校验，并提供 `docker/core-linux.Dockerfile` 和 NAS 部署说明。更新器从最新 Release 的 `latest/download` 地址读取附件，不调用 GitHub API。
+Linux Core 包包含 `plughelm` 和 `plughelm-runtime`，可用于 Ubuntu 22.04 x86_64 或 NAS Docker 部署。Windows 和 Linux 包分别计算整个 ZIP 的 SHA-256，更新器先校验 ZIP 再替换文件。

@@ -119,9 +119,12 @@ def bundle(archive, plan):
         publish(node, '')
     doc.update(platform='windows', arch='x86_64')
     portable = {'plugins/' + k: v for k, v in files.items()}
-    core = dict(plan['core'], version=plan['version'], platform='windows', arch='x86_64', files=plan['binaries'])
-    binaries = {component(name): (build / name).read_bytes() for name in core['files']}
-    package(archive.parent, core, binaries)
+    core = dict(plan['core'], version=plan['version'])
+    core.pop('asset', None)
+    variant = dict(asset=plan['core']['asset'], platform='windows', arch='x86_64', files=plan['binaries'])
+    binaries = {component(name): (build / name).read_bytes() for name in variant['files']}
+    package(archive.parent, variant, binaries)
+    core['packages'] = {'windows-x86_64': variant}
     doc['core'] = core
     portable.update(binaries)
     portable['data/plugin.yml'] = dump(doc)

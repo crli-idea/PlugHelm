@@ -5,6 +5,7 @@ mod probe;
 use plughelm_protocol::{
     ACTION, EXIT, LIST, PROBE, Reply, START, WAIT,
     catalog::{self, Package},
+    diagnostic,
     serve,
 };
 use probe::Runtime;
@@ -20,12 +21,26 @@ fn start(root: &Path, packages: &[Package], standalone: bool) -> io::Result<Opti
     let mut ready = false;
     for app in candidates {
         match rt.call(START, &app.id) {
-            Ok(_) => ready = true,
+            Ok(_) => {
+                diagnostic::record("manager", "plugin_started", format!("id={}", app.id));
+                ready = true;
+            }
             Err(code @ ("already_running" | "session_lock" | "runtime_unavailable")) => {
+                diagnostic::record(
+                    "manager",
+                    "plugin_start_blocked",
+                    format!("id={} error={code}", app.id),
+                );
                 let _ = rt.finish();
                 return Err(io::Error::other(code));
             }
-            Err(_) => {} // The Runtime reports each failed module through LIST.
+            Err(code) => {
+                diagnostic::record(
+                    "manager",
+                    "plugin_start_failed",
+                    format!("id={} error={code}", app.id),
+                );
+            } // The Runtime reports each failed module through LIST.
         }
     }
     if standalone && !ready {
@@ -108,14 +123,14 @@ fn commit(root: &Path) -> io::Result<()> {
 }
 
 /// 从程序目录发现包，按运行模式等待退出或转发请求，最后收回 Runtime。
-fn main() -> io::Result<()> {
-    let root = catalog::root()?;
+fn run(root: &Path) -> io::Result<()> {
     if std::env::args_os().skip(1).eq(["--commit-tree"]) {
-        return commit(&root);
+        return commit(root);
     }
     let standalone = standalone()?;
-    let packages = catalog::discover_packages(&root).map_err(io::Error::other)?;
-    let mut runtime = start(&root, &packages, standalone)?;
+    diagnostic::record("manager", "start", format!("standalone={standalone}"));
+    let packages = catalog::discover_packages(root).map_err(io::Error::other)?;
+    let mut runtime = start(root, &packages, standalone)?;
     if standalone {
         let Some(mut rt) = runtime else {
             return Ok(());
@@ -137,7 +152,7 @@ fn main() -> io::Result<()> {
             }
             PROBE => match runtime.as_mut() {
                 Some(rt) => rt.pid(),
-                None => Runtime::spawn(&root, standalone)
+                None => Runtime::spawn(root, standalone)
                     .map_err(|_| "runtime_unavailable")?
                     .finish(),
             },
@@ -148,7 +163,7 @@ fn main() -> io::Result<()> {
                     return rt.call(LIST, "");
                 }
                 // Without a live Runtime, the launch snapshot is only evidence of a lost session.
-                catalog::listing(&mut catalog::discover_packages(&root)?, |id| {
+                catalog::listing(&mut catalog::discover_packages(root)?, |id| {
                     packages
                         .iter()
                         .find(|p| p.id == id && p.entry.is_some())
@@ -161,6 +176,16 @@ fn main() -> io::Result<()> {
     });
     if let Some(mut rt) = runtime {
         rt.finish().map_err(io::Error::other)?;
+    }
+    result
+}
+
+fn main() -> io::Result<()> {
+    let root = catalog::root()?;
+    let result = run(&root);
+    match &result {
+        Ok(()) => diagnostic::record("manager", "stop", "ok"),
+        Err(error) => diagnostic::record("manager", "stop", format!("error={error}")),
     }
     result
 }

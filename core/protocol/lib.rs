@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod diagnostic;
 use std::io::{self, ErrorKind::InvalidData, Read, Write};
 
 pub const LIST: u8 = 1;

@@ -3,7 +3,7 @@
 mod instances;
 mod router;
 use libloading::Library;
-use plughelm_protocol::{ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, serve};
+use plughelm_protocol::{ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, diagnostic, serve};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -96,10 +96,12 @@ fn claim(root: &Path) -> Result<File, &'static str> {
 fn main() -> io::Result<()> {
     let mut ready = false;
     let root = catalog::root()?;
+    diagnostic::write(&root, "runtime", "start", &format!("pid={}", process::id()));
     let mut session = None;
     let result = serve(|op, data| match op {
         HELLO if !ready => {
             ready = true;
+            diagnostic::write(&root, "runtime", "handshake", "ok");
             Ok(process::id().to_string())
         }
         HELLO => Err("already_ready"),
@@ -121,6 +123,13 @@ fn main() -> io::Result<()> {
         EXIT => instances::finish(),
         _ => Err("unsupported"),
     });
-    instances::finish().map_err(io::Error::other)?;
+    let cleanup = instances::finish();
+    diagnostic::write(
+        &root,
+        "runtime",
+        "stop",
+        &format!("protocol={result:?} cleanup={cleanup:?}"),
+    );
+    cleanup.map_err(io::Error::other)?;
     result
 }

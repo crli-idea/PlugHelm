@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use plughelm_tree::{Node, component};
 use reqwest::blocking::Client;
+use serde_json::Value;
 use std::{collections::BTreeMap, io::Read, time::Duration};
 
 /// Normalize GitHub links before deduplication. Accept only a repository, never a supplied download URL.
@@ -48,6 +49,29 @@ pub struct Catalog {
     documents: BTreeMap<String, Node>,
 }
 impl Catalog {
+    /// Select the Core package matching this host from the release manifest.
+    fn core_target(mut core: Value) -> Result<Value> {
+        let Some(packages) = core.get("packages").and_then(Value::as_object) else {
+            return Ok(core);
+        };
+        let key = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let package = packages
+            .get(&key)
+            .cloned()
+            .with_context(|| format!("Release has no Core package for {key}"))?;
+        let Some(package) = package.as_object() else {
+            return Err(anyhow::anyhow!("invalid Core package {key}"));
+        };
+        let Some(core_map) = core.as_object_mut() else {
+            return Err(anyhow::anyhow!("invalid Core manifest"));
+        };
+        core_map.remove("packages");
+        for (name, value) in package {
+            core_map.insert(name.clone(), value.clone());
+        }
+        Ok(core)
+    }
+
     /// Register one repository's fixed latest-Release download root once.
     fn ensure_release(&mut self, repo: &str) {
         self.releases
@@ -62,6 +86,7 @@ impl Catalog {
             self.ensure_release(repo);
             let mut doc = self.read(repo, "plugin.yml")?;
             if let Some(mut core) = doc.fields.remove("core") {
+                core = Self::core_target(core)?;
                 core["source"] = repo.clone().into();
                 ensure!(
                     tree.fields.insert("core".into(), core).is_none(),
@@ -166,5 +191,35 @@ impl Catalog {
             self.expand(child, &origin, depth + 1, stack)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Catalog;
+    use serde_json::json;
+
+    #[test]
+    fn selects_the_current_core_package() {
+        let key = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let selected = Catalog::core_target(json!({
+            "id": "plughelm.core",
+            "packages": {key.clone(): {"asset": "core.zip", "files": ["plughelm"]}}
+        }))
+        .unwrap();
+        assert_eq!(selected["asset"], "core.zip");
+        assert_eq!(selected["files"][0], "plughelm");
+        assert!(selected.get("packages").is_none());
+    }
+
+    #[test]
+    fn rejects_a_release_without_the_current_core_package() {
+        let key = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let other = if key == "linux-x86_64" {
+            "windows-x86_64"
+        } else {
+            "linux-x86_64"
+        };
+        assert!(Catalog::core_target(json!({"packages": {other: {}}})).is_err());
     }
 }

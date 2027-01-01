@@ -68,3 +68,24 @@ jobs:
                     $assets = (Get-ChildItem target/dist -File).FullName
                     gh release create "v$env:VERSION" --verify-tag --latest --notes-file release/notes.md @assets 2>&1 | ForEach-Object { Write-Host "::notice::$_" }
                     exit $LASTEXITCODE
+    linux-core:
+        needs: release
+        runs-on: ubuntu-22.04
+        permissions:
+            contents: write
+        steps:
+            -   uses: actions/checkout@v6
+                with:
+                    persist-credentials: false
+            -   name: Install Rust
+                uses: dtolnay/rust-toolchain@stable
+            -   name: Download Release manifest
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: gh release download "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --pattern plugin.yml --dir target/release
+            -   name: Build Linux Core package
+                run: python3 release/package_linux.py "${GITHUB_REF_NAME#v}" target/release/plugin.yml
+            -   name: Upload Linux Core package and manifest
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: gh release upload "$GITHUB_REF_NAME" target/linux-dist/PlugHelm-Core-linux-x86_64.zip target/release/plugin.yml --clobber --repo "$GITHUB_REPOSITORY"
