@@ -34,7 +34,7 @@ __declspec(dllexport) int plughelm_v1(unsigned op,const char *data,size_t n) {
     compiler = os.environ.get('CC', 'gcc' if shutil.which('gcc') else 'cl')
     command = [compiler, '/nologo', '/LD', src, '/Fe:'+str(hook/'exit.dll')] if Path(compiler).stem == 'cl' else [compiler,'-shared',src,'-o',hook/'exit.dll']
     sp.run(command,cwd=root,check=True)
-    witness=dict(id='witness',name='Witness',version='1',entry='exit.dll',abi=1,context=True,mode='resident',platform='windows',actions={})
+    witness=dict(id='witness',name='Witness',version='1',entry='exit.dll',abi=1,context=True,mode='resident',platform='windows',arch='x86_64',actions={})
     after=json.dumps({'children':[dict(spec,version='2'),witness]})
     manager=root/binaries[0];swaps=[]
     for i,target in enumerate([app,*(root/f for f in binaries)]):

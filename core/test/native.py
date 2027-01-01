@@ -61,7 +61,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *data,size_t len){
         logs.append(data/'events.log');(data/'config.yml').write_text('private: '+suffix)
         if suffix!='incomplete':shutil.copy2(lib,folder)
         platform = "other" if suffix == "changed" else sys.platform.replace("win32","windows")
-        members.append(dict(id=suffix,name=name,version="1",platform=platform,abi=1,entry=lib.name,mode="resident",actions={"ping":"Ping"},metadata={"sample.origin":suffix}))
+        members.append(dict(id=suffix,name=name,version="1",platform=platform,arch="x86_64",abi=1,entry=lib.name,mode="resident",actions={"ping":"Ping"},metadata={"sample.origin":suffix}))
     tree.write_text(json.dumps(doc))
     binary = root / ("plughelm" + exe)
     assert not (root/"config.yml").exists()

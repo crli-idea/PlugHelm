@@ -90,6 +90,7 @@ fn validate(node: &Node, dir: &Path) -> Result<()> {
     if !node.text("entry").is_empty() {
         ensure!(
             node.text("platform") == std::env::consts::OS
+                && node.text("arch") == std::env::consts::ARCH
                 && node.fields.get("abi") == Some(&json!(1))
                 && node.text("mode") == "resident",
             "不支持的平台或 ABI"

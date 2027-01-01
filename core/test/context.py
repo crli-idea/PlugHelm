@@ -113,7 +113,7 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
         folder=root/'plugins'/parent/directory
         folder.mkdir(parents=True)
         shutil.copy2(binary,folder)
-        child=dict(id=local,path=directory,name=app,version='1',mode='resident',platform='windows' if win else 'linux',abi=1,entry=binary.name,actions=actions,**manifest)
+        child=dict(id=local,path=directory,name=app,version='1',mode='resident',platform='windows' if win else 'linux',arch='x86_64',abi=1,entry=binary.name,actions=actions,**manifest)
         groups.append(dict(id=parent,name=parent,children=[child]));save()
     cap="sample.render.v1"
     queries=["sample.info.v1","sample.bad.v1"]

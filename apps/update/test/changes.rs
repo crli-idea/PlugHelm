@@ -111,7 +111,7 @@ fn real_session_install_revert_and_remove() -> Result<()> {
         let before = fs::read_to_string(&file)?;
         let old = serde_yaml_ng::from_str::<Node>(&before)?;
         let remote = doc(
-            json!({"children":[{"id":"pc","name":"PC","children":[{"id":"app1","name":"Demo","entry":"demo.dll","version":i.to_string(),"source":"example/demo","abi":1,"platform":"windows","mode":"resident","actions":{},"context":true,"asset":"one.zip","sha256":format!("{:x}",Sha256::digest(bytes))}]}]}),
+            json!({"children":[{"id":"pc","name":"PC","children":[{"id":"app1","name":"Demo","entry":"demo.dll","version":i.to_string(),"source":"example/demo","abi":1,"platform":"windows","arch":"x86_64","mode":"resident","actions":{},"context":true,"asset":"one.zip","sha256":format!("{:x}",Sha256::digest(bytes))}]}]}),
         );
         let (next, changes) = plan(&old, &remote, vec!["pc.app1".into()], mode, "")?;
         let stage = tempfile::tempdir_in(&root)?;
@@ -177,7 +177,7 @@ fn pinned_release_recursion_and_custom_parent_path() -> Result<()> {
     let parent = zip("published/view.dll", &binary);
     let leaf = zip("view.dll", &binary);
     let manifest = json!({"id":"pc","path":"PC","name":"PC","version":"2","asset":"pc.zip","sha256":format!("{:x}",Sha256::digest(&parent)),"children":[{"path":"published","manifest":"view.plugin.yml"}]});
-    let child = json!({"id":"view","name":"View","version":"2","asset":"view.zip","sha256":format!("{:x}",Sha256::digest(&leaf)),"platform":"windows","mode":"resident","entry":"view.dll","abi":1,"context":true,"actions":{}});
+    let child = json!({"id":"view","name":"View","version":"2","asset":"view.zip","sha256":format!("{:x}",Sha256::digest(&leaf)),"platform":"windows","arch":"x86_64","mode":"resident","entry":"view.dll","abi":1,"context":true,"actions":{}});
     let server = TcpListener::bind("127.0.0.1:0")?;
     let mut catalog = repository::Catalog::default();
     let repo = "example/app".to_string();

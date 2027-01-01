@@ -12,7 +12,7 @@ with TemporaryDirectory() as tmp:
         (root/'plugin.yml').write_bytes(api['dump'](doc))
         return api['tree'](root)
 
-    leaf = dict(id='clock',name='Clock',version='1',entry='clock.dll',platform='windows',abi=1,asset='clock.zip')
+    leaf = dict(id='clock',name='Clock',version='1',entry='clock.dll',platform='windows',arch='x86_64',abi=1,asset='clock.zip')
     assert build(leaf)[0]['children'][0] == leaf
     (root/'child.plugin.yml').write_bytes(api['dump'](leaf))
     ref = dict(path='custom',manifest='child.plugin.yml')

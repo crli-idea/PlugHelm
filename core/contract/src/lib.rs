@@ -95,6 +95,13 @@ impl Node {
             && (!self.fields.contains_key("entry") || component(self.text("entry")))
             && !self.fields.contains_key("manifest")
     }
+    /// Compare an executable node with an explicitly supplied platform, architecture and ABI.
+    pub fn supports(&self, platform: &str, arch: &str, abi: u64) -> bool {
+        !self.fields.contains_key("entry")
+            || (self.text("platform") == platform
+                && self.text("arch") == arch
+                && self.fields.get("abi").and_then(Value::as_u64) == Some(abi))
+    }
     /// 收集实际安装位置，拒绝重复、越界及过深的子树。
     pub fn paths(&self) -> Result<BTreeMap<String, PathBuf>, &'static str> {
         let mut out = BTreeMap::new();
@@ -114,5 +121,24 @@ impl Node {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_rejects_other_architecture() {
+        let mut node = Node {
+            id: "demo".into(),
+            name: "Demo".into(),
+            ..Default::default()
+        };
+        node.fields.insert("entry".into(), "demo.dll".into());
+        node.fields.insert("platform".into(), std::env::consts::OS.into());
+        node.fields.insert("arch".into(), "unsupported-arch".into());
+        node.fields.insert("abi".into(), serde_json::json!(1));
+        assert!(!node.supports(std::env::consts::OS, std::env::consts::ARCH, 1));
     }
 }

@@ -12,6 +12,7 @@ struct Manifest {
     name: String,
     version: String,
     platform: String,
+    arch: String,
     mode: String,
     abi: u32,
     entry: String,
@@ -136,7 +137,7 @@ impl Package {
         self.version = m.version;
 
         self.name = m.name;
-        if m.platform != env::consts::OS {
+        if m.platform != env::consts::OS || m.arch != env::consts::ARCH {
             self.status = "unsupported";
             return None;
         }

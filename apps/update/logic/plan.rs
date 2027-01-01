@@ -71,7 +71,8 @@ pub fn rows(local: &Node, remote: &Node, add: bool, root: &Path) -> Result<Vec<R
         let n = tree.find(&key).unwrap();
         let old = local.find(&key);
         let new = remote.find(&key);
-        let asset = !n.text("asset").is_empty();
+        let asset = !n.text("asset").is_empty()
+            && n.supports(std::env::consts::OS, std::env::consts::ARCH, 1);
         let partial = old.is_some_and(partial_group);
         let missing = !add
             && (!root.join(&path).is_dir()
@@ -214,6 +215,10 @@ pub fn plan(
             None
         } else {
             let mut item = remote.find(&key).context("远程没有该节点")?.clone();
+            ensure!(
+                item.supports(std::env::consts::OS, std::env::consts::ARCH, 1),
+                "插件不支持当前平台或架构"
+            );
             ensure!(!item.text("asset").is_empty(), "仅能随父组安装");
             if let Some(prev) = previous {
                 ensure!(folder.is_empty(), "补装组时保留已有目录");

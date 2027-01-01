@@ -99,7 +99,7 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
         shutil.copy2(lib,folder)
         identity="sample."+name
         commands=["start","stop","sync","sample.missing","sample.owner"] if name=="owner" else ["ping","fail","slow","guard","nested"]
-        body=json.dumps(dict(id=identity,name=identity,platform="windows" if win else "linux",version="1",
+        body=json.dumps(dict(id=identity,name=identity,platform="windows" if win else "linux",arch="x86_64",version="1",
                              abi=1,mode="resident",entry=lib.name,actions={k:k for k in commands},context=True)).encode()
         children.append(dict(json.loads(body),id=name))
     (root/'data').mkdir()

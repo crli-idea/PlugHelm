@@ -61,14 +61,6 @@ impl Catalog {
         for repo in repos {
             self.ensure_release(repo);
             let mut doc = self.read(repo, "plugin.yml")?;
-            ensure!(
-                doc.text("platform").is_empty() || doc.text("platform") == std::env::consts::OS,
-                "系统不匹配"
-            );
-            ensure!(
-                doc.text("arch").is_empty() || doc.text("arch") == std::env::consts::ARCH,
-                "架构不匹配"
-            );
             if let Some(mut core) = doc.fields.remove("core") {
                 core["source"] = repo.clone().into();
                 ensure!(
@@ -156,6 +148,15 @@ impl Catalog {
                 node.name
             );
             self.ensure_release(&origin);
+        }
+        if node.fields.contains_key("entry") {
+            ensure!(
+                !node.text("platform").is_empty() && !node.text("arch").is_empty(),
+                "可运行节点必须声明 platform 和 arch"
+            );
+            if !node.supports(std::env::consts::OS, std::env::consts::ARCH, 1) {
+                node.fields.insert("unsupported".into(), true.into());
+            }
         }
         ensure!(
             !node.children.is_empty() || !node.text("entry").is_empty(),

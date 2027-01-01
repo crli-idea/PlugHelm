@@ -2,7 +2,7 @@
 
 PlugHelm 由 Manager、共享 Runtime 和原生 App 组成。Core 只提供通用发现、生命周期和路由，不包含具体 App 名单、业务字段或业务分支。
 
-Manager 和 Runtime 只从 data/plugin.yml 读取本地树。启动操作 1 的载荷是以一个 NUL 分隔的两个 UTF-8 绝对路径：数据目录、程序目录。清单声明 ID、名称、版本、平台、ABI、入口文件、resident 模式和动作；provides、queries、context 和 metadata 是可选公开声明。重复 ID 的候选全部标为 duplicate。
+Manager 和 Runtime 只从 data/plugin.yml 读取本地树。启动操作 1 的载荷是以一个 NUL 分隔的两个 UTF-8 绝对路径：数据目录、程序目录。清单声明 ID、名称、版本、平台、CPU 架构、ABI、入口文件、resident 模式和动作；含 entry 的可运行节点必须显式声明 platform、arch 和 abi，纯组节点不声明运行目标。当前系统和架构不匹配的节点标为 unsupported，不能启动或安装。provides、queries、context 和 metadata 是可选公开声明。重复 ID 的候选全部标为 duplicate。
 
 无参数启动或 `--run` 启动所有有效 App 并常驻，`--stdio` 用于标准输入输出控制。Windows 下无参数且标准输入和输出同时为管道时，沿用控制模式，支持管道客户端。Manager 不加载 DLL；Runtime 重新读取清单和入口文件，确认路径仍在 App 目录内、平台和 ABI 匹配，再查找 plughelm_v1。文件缺失、清单无效、平台不符或声明已变化时拒绝本次加载并返回具体状态。
 

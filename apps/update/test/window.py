@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/'data').mkdir()
     sibling = root/'plugins/tools/view';sibling.mkdir()
     shutil.copy2(build/'plughelm_control.dll',sibling/'view.dll')
-    other = dict(id='view',name='Demo',entry='view.dll',version='1',platform='windows',mode='resident',abi=1,context=True,actions={},asset='view.zip')
+    other = dict(id='view',name='Demo',entry='view.dll',version='1',platform='windows',arch='x86_64',mode='resident',abi=1,context=True,actions={},asset='view.zip')
     (root/'data/plugin.yml').write_text(json.dumps(dict(children=[dict(id='tools',name='Tools',children=[spec,other])])))
     with sp.Popen([root/'plughelm.exe','--stdio'],stdin=sp.PIPE,stdout=sp.PIPE,cwd=root) as p:
         try:
