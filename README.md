@@ -6,6 +6,6 @@ plugins/ 只存程序和只读资源，data/ 下相同路径存放配置和个�
 
 运行目录包含 plughelm.exe、plughelm-runtime.exe 、plugins/ 和 data/。双击 `plughelm.exe` 即可启动所有有效 App 并在后台常驻；没有有效 App 时正常退出。自动化控制使用 `plughelm.exe --stdio`。管理入口通过公开能力 management.open.v1 发现，不写死某个 App 名称。
 
-开发入口：[架构优先](AGENTS.md) · [职责边界](docs/architecture.md) · [开发规范](docs/development.md) · [插件树和发行清单](docs/collections.md) · [验收顺序与命令](docs/acceptance.md)。
+开发入口：[架构优先](AGENTS.md) · [职责边界](docs/architecture.md) · [开发规范](docs/development.md) · [插件发行规范](docs/plugin-release.md) · [插件树和发行清单](docs/collections.md) · [验收顺序与命令](docs/acceptance.md)。
 
 Core 独立验证：python -B core/test/empty_core.py、cargo build --release --locked --manifest-path core/Cargo.toml。
