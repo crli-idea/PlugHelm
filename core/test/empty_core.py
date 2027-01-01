@@ -49,10 +49,13 @@ def exercise(folder):
     before = set(folder.iterdir())
     assert not apps.exists()
     sp.run([manager], stdin=sp.DEVNULL, timeout=5, check=True)
+    log = folder / "data/logs/plughelm.log"
+    assert log.is_file()
+    assert set(folder.iterdir()) == before | {folder / "data"}
     assert sp.run([manager, "--invalid"], capture_output=True, timeout=5).returncode != 0
     empty = [(OK, b"[]"), (OK, b"")]
     assert session(manager, LIST, EXIT)[1] == empty
-    assert set(folder.iterdir()) == before
+    assert set(folder.iterdir()) == before | {folder / "data"}
     apps.mkdir()
     assert session(manager, LIST, EXIT)[1] == empty
     assert not list(apps.iterdir())
@@ -74,7 +77,7 @@ def exercise(folder):
         assert bad.returncode != 0
         assert len(bad.stdout) == (14 if malformed == request(LIST) * 2 else 0)
     import json
-    (folder/'data').mkdir()
+    (folder/'data').mkdir(exist_ok=True)
     (folder/'data/plugin.yml').write_text(json.dumps(dict(children=[dict(id='example',name='Example')])))
     reply = session(manager, LIST)[1][0]
     assert reply[0] == OK and json.loads(reply[1])[0]["status"] == "invalid"
