@@ -136,7 +136,8 @@ mod tests {
             ..Default::default()
         };
         node.fields.insert("entry".into(), "demo.dll".into());
-        node.fields.insert("platform".into(), std::env::consts::OS.into());
+        node.fields
+            .insert("platform".into(), std::env::consts::OS.into());
         node.fields.insert("arch".into(), "unsupported-arch".into());
         node.fields.insert("abi".into(), serde_json::json!(1));
         assert!(!node.supports(std::env::consts::OS, std::env::consts::ARCH, 1));
