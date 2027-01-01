@@ -1,6 +1,6 @@
 {
     "repo": "PlugHelm",
-    "version": "0.7.9",
+    "version": "0.7.10",
     "core": {
         "id": "plughelm.core",
         "source": "github:crli-idea/PlugHelm",
