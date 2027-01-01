@@ -1,30 +1,29 @@
-# 从 plugin.yml 到 index.yml
+﻿# 应用树
 
-发行端从仓库根 plugin.yml 开始，只解析本仓库的清单。Core 不解释发行树。单插件仓库可以直接使用普通插件清单，默认目录为 ID。一个有名称的根组写 name、path、children；多个顶层组或独立插件并列时，根只写 children，不增加目录层级。例如：
+唯一的本地清单为 data/plugin.yml，记录实际选择的完整内联树。根 children 包含各来源的根节点。插件在 plugins/<相对路径>/，配置、日志、资源在 data/<相对路径>/。用户选择的安装目录覆盖节点默认 path，更新沿用实际路径。局部 id 同级唯一（小写字母、数字、下划线、连字符），完整 ID 用点连接。path 默认是 id，逐级拼接，不允许绝对路径、越界、同级重名、链接跳转。最多 16 层。
 
-```yaml
+发行端每个仓库从 plugin.yml 开始，可直接内联子树，也可以通过 manifest 引用清单。源码引用相对仓库根；远端引用是同一次发布中以 plugin.yml 结尾的文件名，可用 source 切换仓库。禁止循环。独立来源默认取最新正式 Release 的 plugin.yml。发布根可直接是一个节点，也可以是只含 children 的虚拟根。
+
+~~~yaml
+id: tools
+name: 工具
+source: owner/tools
+version: "2.0.0"
+asset: tools.zip
+sha256: "完整组合包的 64 位十六进制摘要"
 children:
-  - name: 桌面工具
-    path: desktop
-    children:
-      - path: capture
-        manifest: capture/plugin.yml
-  - name: 网络工具
-    path: network
-    children:
-      - path: sshfs
-        manifest: sshfs/plugin.yml
-```
+    -   id: clock
+        name: 时钟
+        version: "1.1.0"
+        entry: clock.dll
+        platform: windows
+        abi: 1
+        mode: resident
+        actions: {}
+        asset: clock.zip
+        sha256: "完整单包的 64 位十六进制摘要"
+~~~
 
-- path 是相对父节点的单个安装目录名，manifest 是相对仓库根的 plugin.yml 路径，指向一个插件或子组。可以内联组，也可以引用子组清单。叶子版本、ID、名称、metadata.distribution.source 和可选 distribution.asset 只在叶子清单里写一次。分组没有独立版本和可执行入口。
-- 每层可同时有组和插件。拒绝超过 16 层的组、越界引用、重复引用或循环、重复插件 ID、同级路径冲突。构建计划只描述构建工具、附加文件和 Core，不维护第二份成员列表。
-- 每次发布完整 index.yml，包含 platform、arch、children 树、bundle 和可选 core。组保留 name、path 和 children；叶子给出 id、name、version、path、source、asset 和 sha256。每个 ZIP 关闭后计算整个文件的 SHA-256，写在索引里。分组没有 ZIP。组合包是完整手动安装选项，不是每次都要下载的依赖。
+entry 表示运行入口。asset 表示可直接选择的安装单元，与 entry 独立。组包包含自身及所有后代的程序，根目录相对该节点；子包只包含自身子树。无独立包的节点随最近有包的祖先操作。选择组合包时不再处理它覆盖的子包。完整便携包另含 Manager、Runtime 和初始 data/plugin.yml，仅供全新目录解压。Core 的 asset 单列，不能覆盖用户目录。
 
-## 安装端约定
-
-这是独立安装器的消费规则，当前 Core 不提供在线安装界面。
-
-1. 每个仓库只查一次最新正式 Release，从同一次发布取 index.yml 和所选资产。按 ID 比较插件自身版本，不能使用仓库标签替代；未列出的插件不自动卸载。
-2. 选叶子只取该 ZIP，选组递归选择叶子。新装默认从 plugins/ 逐层拼接 path；单独选 capture 仍为 desktop/capture。用户可指定其他安装位置。拒绝越界、冲突或重复安装同一 ID。
-3. 核对整个 ZIP 的 SHA-256 后再解压，核对清单、平台、架构、ABI 和入口；程序只放入目标 app/。为缺少标记的父组生成只含 name 的 group.yml，不覆盖用户已有组名。运行时按真实目录发现，部分安装不产生空的同级组。
-4. 已安装项按 LIST 的 groups 目录分量和 folder 原位更新。停止成功后替换 app/，启动失败还原。卸载同样先停止，只删除 app/；保留同级配置、日志、截图和其他用户数据。未成功释放的模块不得覆盖或删除。
+查找只获取清单，按仓库去重，只读取该仓库最新 Release 的附件 URL。解析失败整次操作不提交。按完整 ID 比较版本，允许低版本替换。整组更新以远端子树为准，移除不再提供的程序；单个更新保留兄弟。卸载删除选中程序及本地树记录，保留 data。缺失程序可按本地选择修复。安装器在独立暂存目录校验并准备，停止目标后交换程序目录，交 Manager 提交，启动失败恢复。更新自身或 Core 必须在会话退出后执行。

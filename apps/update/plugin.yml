@@ -1,0 +1,11 @@
+id: update
+name: 安装与更新
+version: "0.1.0"
+asset: plughelm.update.zip
+entry: plughelm_update.dll
+platform: windows
+abi: 1
+mode: resident
+context: true
+actions:
+    settings: 安装与更新

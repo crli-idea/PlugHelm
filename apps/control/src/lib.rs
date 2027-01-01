@@ -31,7 +31,7 @@ impl Resident for Control {
     fn start(host: Session, data: &str) -> Option<Self> {
         Some(Self {
             host,
-            data: data.into(),
+            data: plughelm_sdk::paths(data)?.0.to_owned(),
             window: None,
         })
     }

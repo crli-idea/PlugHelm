@@ -1,60 +1,70 @@
 name: Windows release
 on:
-  push:
-    tags: ['v*']
+    push:
+        tags: ['v*']
 permissions:
-  contents: write
+    contents: write
 jobs:
-  release:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}\target
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Prepare
-        run: |
-          $ref = $env:GITHUB_REF_NAME
-          if ($ref -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Bad tag' }
-          $version = $ref.Substring(1)
-          $plan = Get-Content release/plan.json -Raw | ConvertFrom-Json
-          if ($plan.version -ne $version) { throw "Tag $version does not match release/plan.json $($plan.version)" }
-          "VERSION=$version" >> $env:GITHUB_ENV
-          python -m pip install --disable-pip-version-check pyyaml
-      - name: Verify release on Windows and build
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          rustup component add rust-analyzer rust-src
-          if ($LASTEXITCODE) { exit 1 }
-          $env:PYTHONUTF8 = '1'
-          $env:TEMP = $env:RUNNER_TEMP
-          $env:TMP = $env:RUNNER_TEMP
-          $report = python -B core/test/test_boundaries.py 2>&1
-          $testCode = $LASTEXITCODE
-          $report | ForEach-Object { Write-Host $_ }
-          if ($testCode) {
-            $report | Select-String '^(FAIL|ERROR|AssertionError|ValueError|error:|subprocess.CalledProcessError)' | ForEach-Object { Write-Host "::error::$_" }
-            exit $testCode
-          }
-          python -B core/test/boundaries.py
-          if ($LASTEXITCODE) { exit 1 }
-          python -B core/test/functions.py --check-docs
-          if ($LASTEXITCODE) { exit 1 }
-          python -B core/test/compiled.py
-          if ($LASTEXITCODE) { exit 1 }
-          python -B core/test/modules.py
-          if ($LASTEXITCODE) { exit 1 }
-          python -B release/test_tree.py
-          if ($LASTEXITCODE) { exit 1 }
-          python release/package.py $env:VERSION
-      - name: Publish
+    release:
+        runs-on: windows-2022
+        timeout-minutes: 30
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $assets = (Get-ChildItem target/dist -File).FullName
-          gh release create "v$env:VERSION" --verify-tag --latest --notes-file release/notes.md @assets 2>&1 | ForEach-Object { Write-Host "::notice::$_" }
-          exit $LASTEXITCODE
+            CARGO_TARGET_DIR: ${{ github.workspace }}\target
+        steps:
+            -   uses: actions/checkout@v6
+                with:
+                    fetch-depth: 0
+                    persist-credentials: false
+            -   name: Prepare
+                run: |
+                    $ref = $env:GITHUB_REF_NAME
+                    if ($ref -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Bad tag' }
+                    $version = $ref.Substring(1)
+                    $plan = Get-Content release/plan.json -Raw | ConvertFrom-Json
+                    if ($plan.version -ne $version) { throw "Tag $version does not match release/plan.json $($plan.version)" }
+                    "VERSION=$version" >> $env:GITHUB_ENV
+                    python -m pip install --disable-pip-version-check pyyaml
+            -   name: Verify release on Windows and build
+                run: |
+                    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+                    & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+                    rustup component add rust-analyzer rust-src
+                    if ($LASTEXITCODE) { exit 1 }
+                    $env:PYTHONUTF8 = '1'
+                    $env:TEMP = $env:RUNNER_TEMP
+                    $env:TMP = $env:RUNNER_TEMP
+                    $report = python -B core/test/test_boundaries.py 2>&1
+                    $testCode = $LASTEXITCODE
+                    $report | ForEach-Object { Write-Host $_ }
+                    if ($testCode) {
+                        $report | Select-String '^(FAIL|ERROR|AssertionError|ValueError|error:|subprocess.CalledProcessError)' | ForEach-Object { Write-Host "::error::$_" }
+                        exit $testCode
+                    }
+                    python -B core/test/boundaries.py
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B core/test/functions.py --check-docs
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B core/test/compiled.py
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B core/test/modules.py
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B release/test_tree.py
+                    if ($LASTEXITCODE) { exit 1 }
+                    python release/package.py $env:VERSION
+                    if ($LASTEXITCODE) { exit 1 }
+                    $env:PH_TEST_BIN = Join-Path $env:CARGO_TARGET_DIR 'release'
+                    cargo test --release --locked --manifest-path apps/update/logic/Cargo.toml
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B apps/update/test/window.py $env:PH_TEST_BIN
+                    if ($LASTEXITCODE) { exit 1 }
+                    python -B apps/update/test/restart.py $env:PH_TEST_BIN
+                    if ($LASTEXITCODE) { exit 1 }
+            -   name: Publish
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: |
+                    if (!(Test-Path target/dist/plugin.yml)) { throw 'target/dist/plugin.yml is required' }
+                    if (@(Get-ChildItem target/dist -Filter '*.zip' -File).Count -eq 0) { throw 'at least one ZIP is required' }
+                    $assets = (Get-ChildItem target/dist -File).FullName
+                    gh release create "v$env:VERSION" --verify-tag --latest --notes-file release/notes.md @assets 2>&1 | ForEach-Object { Write-Host "::notice::$_" }
+                    exit $LASTEXITCODE

@@ -2,6 +2,8 @@
 
 - core/manager：发现清单、启动 Runtime、转发会话请求。
 - core/runtime：main.rs 加载原生入口并处理会话；instances.rs 维护实例状态和清理结果；router.rs 解析调用、选择目标并校验 Context。
+- core/contract：Core 和 App 可共用的纯数据契约，独立于 Manager、Runtime 和可选库。
+- apps/update：logic/ 负责查询、计划和事务，src/ 持有原生窗口，bin/ 中的辅助程序仅在替换宿主或自身时运行。
 - core/protocol：公开帧协议、清单解析和 Package 模型。
 - core/test：通用 C 样例的隔离行为测试；boundaries.py 检查源码和清单，compiled.py 核对构建依赖和编译输入，modules.py 检查跨模块符号引用，functions.py 复用该索引与 review.py 的函数范围生成[函数报告](development.md)。
 - apps/control：独立管理窗口 App。

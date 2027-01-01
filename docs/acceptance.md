@@ -20,5 +20,5 @@
 - 清单变更、重复或删除后刷新，检查直接动作、能力动作和查询均不可调用；恢复后再次刷新可用，暂停路由时退出仍执行清理。动作路由、能力唯一提供者、多提供者冲突、查询、停止、清理失败和重新启动分别用真实进程样例验证。
 - Linux 使用 Docker 中的 Ubuntu 22.04 x64。容器内装好 Rust、C 编译器及 Python，设置临时 CARGO_TARGET_DIR；执行 cargo build --release --locked --manifest-path core/Cargo.toml 后，分别将构建出的 release 目录传给 core/test/native.py、context.py 和 lifecycle.py，并运行 core/test/empty_core.py 验证无插件独立启动。源码与测试产物分开，禁止在容器中挂载个人安装目录。
 - Windows 与 Ubuntu 22.04 x64 分别构建；Windows 整套稳定空闲专用工作集按 PID 去重后不超过 100,000,000 字节。
-- 发行端用 Python 3.11+ 和 PyYAML 运行 python -B release/test_tree.py。核对 index.yml 覆盖所有 ZIP，整包 SHA-256 与下载字节一致，改动一个字节后不匹配。检查单选叶子仍保留完整父路径。
-- 更新若单独实现，必须验证停止目标、临时下载、解压前整包校验、包内容、原子替换、保留配置数据和失败回滚；这些测试不属于 Core 验收。
+- 发行端用 Python 3.11+ 和 PyYAML 运行 python -B release/test_tree.py。核对发行目录仅含一份 plugin.yml 和所有 ZIP，源码根清单未被覆盖，整包 SHA-256 与下载字节一致，改动一个字节后不匹配。检查单选叶子仍保留完整父路径。
+- 更新 App 按 [验证命令](../apps/update/README.md) 验证停止目标、临时下载、解压前整包校验、包内容、原子替换、保留配置数据和失败回滚；这些测试不属于 Core 验收。

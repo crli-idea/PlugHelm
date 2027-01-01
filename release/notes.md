@@ -1,7 +1,5 @@
 # PlugHelm · Windows x64
 
-完整包包含 Core、应用管理和托盘入口。解压到独立目录，双击 plughelm.exe。默认左键单击通知区域的 P 打开管理窗口，右键打开功能菜单。本版不包含 Update 插件，不提供在线安装和更新窗口。
+完整便携包供全新目录运行：解压后打开 plughelm.exe。含应用管理、托盘入口和安装与更新。已选应用在 data/plugin.yml，程序在 plugins/，个人设置和资源在 data/。请勿用便携包覆盖已有数据。
 
-发行索引改为 index.yml，递归列出插件名称、版本、默认相对目录及下载文件。每个 SHA-256 对应完整 ZIP，使用下载文件直接核对。独立插件包只包含 app/。管理窗口与托盘入口的插件版本未变。
-
-截图、壁纸、托盘分组和 SSHFS 来自独立的 [TrayGroups](https://github.com/crli-idea/TrayGroups/releases)。按需将其组合包中的 plugins/ 目录合并到 PlugHelm 的同名目录，再启动程序。
+Release 附件 plugin.yml 是递归展开的总清单，包含各节点独立版本、相对路径和整包 SHA-256。独立更新某个插件只替换相应子树；整组更新按组包替换，可能包含旧版子插件或移除成员。

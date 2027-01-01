@@ -5,7 +5,6 @@ mod shell;
 use logic::session::{VIEW, menus};
 use std::{
     io,
-    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicI32, Ordering},
@@ -102,7 +101,7 @@ fn run(
 impl Resident for Worker {
     /// 定位本实例配置，启动入口线程并共享当前默认缩放值。
     fn start(session: Session, data: &str) -> Option<Self> {
-        let config = Path::new(data).parent()?.join("config.yml");
+        let config = plughelm_sdk::paths(data)?.0.join("config.yml");
         let dpi = Arc::new(AtomicI32::new(0));
         let published = dpi.clone();
         let window = WindowThread::spawn(move |ready| run(session, config, published, ready))?;

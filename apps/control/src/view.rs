@@ -32,15 +32,7 @@ impl Page {
             tab: APPS,
             worker: Default::default(),
         };
-        for (i, label) in ["应用管理", "活动记录"].iter().enumerate() {
-            let mut name = wide(label);
-            let mut item = TCITEMW {
-                mask: TCIF_TEXT,
-                pszText: name.as_mut_ptr(),
-                ..Default::default()
-            };
-            page.list(24, TCM_INSERTITEMW, i, &raw mut item as isize);
-        }
+        page.ui.tabs(24, &["应用管理", "活动记录"]);
         page.render();
         page
     }

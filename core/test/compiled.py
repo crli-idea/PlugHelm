@@ -19,6 +19,8 @@ def dependencies(root, crates, graph, folder, logic):
         spec = crates[node]
         path = Path(spec['manifest_path']).resolve().parent
         allowed = path.is_relative_to(folder)
+        if folder.is_relative_to(ROOT/'apps') and path == ROOT/'core/contract' and spec['name']=='plughelm-tree':
+            allowed = True
         if folder != ROOT / 'core' and path.is_relative_to(ROOT / 'libs'):
             allowed = True
         if ((spec['source'] is None and not allowed)

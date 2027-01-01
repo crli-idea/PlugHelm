@@ -62,9 +62,57 @@ fn standalone() -> io::Result<bool> {
     }
 }
 
+/// 比较旧快照并仅提交完整的新清单。锁覆盖复核与替换，避免并发写丢失。
+fn commit(root: &Path) -> io::Result<()> {
+    use std::io::{Read, Write};
+    #[derive(serde::Deserialize)]
+    struct Change {
+        expected: String,
+        next: String,
+    }
+    let change: Change = serde_json::from_reader(io::stdin().take(16 * 1024 * 1024))?;
+    let dir = root.join("data");
+    if !dir.exists() {
+        std::fs::create_dir(&dir)?;
+    }
+    if dir.canonicalize()? != dir || change.next.len() > 4194304 {
+        return Err(io::Error::other("invalid_location"));
+    }
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(".tree.lock"))?;
+    lock.try_lock().map_err(io::Error::other)?;
+    if catalog::read_tree(root).map_err(io::Error::other)? != change.expected {
+        return Err(io::Error::other("tree_changed"));
+    }
+    let packages = catalog::parse(root, &change.next).map_err(io::Error::other)?;
+    if packages
+        .iter()
+        .any(|p| matches!(p.status, "duplicate" | "invalid"))
+    {
+        return Err(io::Error::other("invalid_tree"));
+    }
+    let temp = dir.join(format!(".{}.pending", std::process::id()));
+    let mut f = std::fs::File::create_new(&temp)?;
+    let result = f
+        .write_all(change.next.as_bytes())
+        .and_then(|_| f.sync_all());
+    drop(f);
+    let result = result.and_then(|_| std::fs::rename(&temp, dir.join("plugin.yml")));
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
 /// 从程序目录发现包，按运行模式等待退出或转发请求，最后收回 Runtime。
 fn main() -> io::Result<()> {
     let root = catalog::root()?;
+    if std::env::args_os().skip(1).eq(["--commit-tree"]) {
+        return commit(&root);
+    }
     let standalone = standalone()?;
     let packages = catalog::discover_packages(&root).map_err(io::Error::other)?;
     let mut runtime = start(&root, &packages, standalone)?;

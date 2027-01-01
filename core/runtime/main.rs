@@ -25,17 +25,26 @@ impl Instance {
     /// 重新核对包后加载入口，绑定实例上下文并启动。
     fn start(package: &catalog::Package) -> Result<Self, &'static str> {
         let path = package.entry.as_ref().ok_or("missing")?;
-        let home = path
-            .parent()
-            .and_then(Path::parent)
-            .ok_or("invalid_location")?;
-        let data = home.join("data");
-        if data.try_exists().map_err(|_| "invalid_location")?
-            && data.canonicalize().ok().as_ref() != Some(&data)
+        let root = catalog::root().map_err(|_| "invalid_location")?;
+        let mut dir = root.clone();
+        for part in package
+            .data
+            .strip_prefix(&root)
+            .map_err(|_| "invalid_location")?
         {
-            return Err("invalid_location");
+            dir.push(part);
+            if !dir.exists() {
+                std::fs::create_dir(&dir).map_err(|_| "invalid_location")?;
+            }
+            if dir.canonicalize().ok().as_ref() != Some(&dir) {
+                return Err("invalid_location");
+            }
         }
-        let data = data.to_str().ok_or("invalid_location")?;
+        let program = path
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or("invalid_location")?;
+        let data = format!("{}\0{program}", dir.to_str().ok_or("invalid_location")?);
         package.verify_for_load()?;
         let module = unsafe { Library::new(path) }.map_err(|_| "load_failed")?;
         let entry = unsafe {
@@ -47,7 +56,7 @@ impl Instance {
         if package.context {
             ctx.bind(entry)?;
         }
-        invoke(entry, 1, data)?;
+        invoke(entry, 1, &data)?;
         Ok(Self {
             _module: module,
             entry,

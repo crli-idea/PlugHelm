@@ -1,7 +1,13 @@
+id: plughelm
+version: "0.5.0"
+source: crli-idea/PlugHelm
+asset: PlugHelm.zip
 name: PlugHelm
 path: PlugHelm
 children:
-  - path: control
-    manifest: apps/control/plugin.yml
-  - path: launcher
-    manifest: apps/launcher/plugin.yml
+    -   path: control
+        manifest: apps/control/plugin.yml
+    -   path: launcher
+        manifest: apps/launcher/plugin.yml
+    -   path: update
+        manifest: apps/update/plugin.yml

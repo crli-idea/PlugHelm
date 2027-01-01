@@ -47,10 +47,10 @@ def verify(root):
     docs, symbols = index(root)
     edges = {(src, dest) for (dest, _, _), refs in symbols for src, _, _ in refs if src != dest}
     files = {p: p.relative_to(root) for p in docs if p.is_relative_to(root)
-             and p.relative_to(root).parts[0] in ('src', 'logic', 'manager', 'runtime', 'protocol')}
+             and p.relative_to(root).parts[0] in ('src', 'logic', 'manager', 'runtime', 'protocol','contract')}
     # A partially indexed workspace must not look like a clean dependency graph.
     if (root/'plugin.yml').exists() or root == ROOT/'core':
-        for folder in ('src', 'logic', 'manager', 'runtime', 'protocol'):
+        for folder in ('src', 'logic', 'manager', 'runtime', 'protocol','contract'):
             for p in (root/folder).rglob('*.rs'):
                 if p.resolve() not in files:
                     raise ValueError(f'{root}: missing module index for {p}')

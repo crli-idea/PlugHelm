@@ -79,13 +79,14 @@ def field(h, i):
 
 def package(root, manifest, build, folder):
     spec = yaml.safe_load(manifest.read_bytes())
-    dest = root/"plugins"/"Tools"/folder/"app"
+    dest=root/'plugins'/'Tools'/folder
     dest.mkdir(parents=True)
-    (dest.parents[1]/"group.yml").write_text("name: Example")
-    shutil.copy2(manifest, dest)
+    file=root/'data/plugin.yml';file.parent.mkdir(exist_ok=True)
+    doc=json.loads(file.read_bytes()) if file.exists() else dict(children=[dict(id='plughelm',name='Example',path='Tools',children=[])])
+    spec['path']=folder;doc['children'][0]['children'].append(spec);file.write_text(json.dumps(doc))
     dll = dest/spec["entry"]
     shutil.copy2(build/dll.name, dll)
-    return dest.parent
+    return root/'data'/'Tools'/folder
 
 
 def test(root, build, view):
@@ -186,7 +187,7 @@ def exercise_view(tray, runtime, home):
     # Ctrl+wheel over a combo must resize the dialog, not change its selection.
     combo = user.GetDlgItem(dlg, 40)
     choice = field(dlg, 40)
-    state = home/"data"/"window-dpi"
+    state = home/"window-dpi"
     assert not state.exists()
     button(50)
     user.SendMessageW(user.GetDlgItem(dlg,49),0x14e,1,0)

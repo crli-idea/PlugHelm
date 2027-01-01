@@ -1,15 +1,14 @@
-id: plughelm.control
+id: control
 name: 应用管理
-version: "0.4.3"
-metadata:
-  distribution.source: github:crli-idea/PlugHelm
+version: "0.5.0"
+asset: plughelm.control.zip
 platform: windows
 mode: resident
 abi: 1
 entry: plughelm_control.dll
 context: true
 provides:
-  management.open.v1: show
+    management.open.v1: show
 actions:
-  settings: 管理窗口设置
-  show: 打开管理窗口
+    settings: 管理窗口设置
+    show: 打开管理窗口

@@ -77,7 +77,7 @@ def check_hits(*ids):
 
 def real(root, runtime):
     wait(lambda:"共 1 个应用" in text(15))
-    assert text(14)=="plughelm.control"
+    assert text(14)=="control"
     assert text(13)=="应用管理" and text(18)=="运行中" and text(16).startswith("版本 ")
     assert not u.GetDlgItem(main,26)
     from ctypes import wintypes as w
@@ -98,7 +98,7 @@ def real(root, runtime):
     button_size = size(child(2))
     assert u.SetWindowPos(main, 0, 0, 0, before[0] + 72, before[1] + 48, 22)
     wait(lambda: size(child(10))[1] > tree_size[1] + 20)
-    assert size(child(2)) == button_size and text(14) == "plughelm.control"
+    assert size(child(2)) == button_size and text(14) == "control"
     assert u.SetWindowPos(main, 0, 0, 0, *before, 22)
     print("PASS zoom, resize, tree growth, selection and fixed-size footer")
     check_hits(10,100,20,21,22,25,2)
@@ -134,13 +134,15 @@ def real(root, runtime):
         }
         exit 1
     """], env=dict(os.environ,PH_FOLDER=str(root/"plugins")),check=True,timeout=15)
-    (root/"plugins"/"broken"/"app").mkdir(parents=True)
+    file=root/'data/plugin.yml'
+    original=file.read_bytes()
+    doc=json.loads(original);doc['children'].append(dict(id='broken',name='broken'));file.write_text(json.dumps(doc))
     click(20)
     wait(lambda:"共 2 个应用" in text(15))
     select(tree(10))
     wait(lambda: "清单无效" in text(18))
     assert not u.IsWindowVisible(child(100))
-    (root/"plugins"/"broken"/"app").rmdir()
+    file.write_bytes(original)
     u.PostMessageW(main, 256, 0x74, 0)
     wait(lambda: "共 1 个应用" in text(15))
     print("PASS open directory, invalid manifest, refresh, F5, same Manager")
@@ -177,7 +179,7 @@ def double(row, level=0, posted=False):
 
 
 def preferences(root, runtime):
-    state = root/"plugins"/"renamed"/"data"/"window-dpi"
+    state = root/"data"/"renamed"/"window-dpi"
     opened = lambda: find("管理窗口设置", runtime)
     assert not opened()
     double(0, posted=True)
@@ -226,17 +228,16 @@ def preferences(root, runtime):
 
 
 def groups(root):
-    for directory, ident in (("office/shared", "sample.a"),("tools/shared", "sample.b"),
-                             ("tools/inner/photos", "sample.c")):
-        path = root / "plugins"
-        for part in directory.split("/"):
-            path /= part
-            path.mkdir(exist_ok=True)
-            (path/"group.yml").write_text("name: "+part)
-        path = path/"leaf"/"app"
-        path.mkdir(parents=True)
-        (path/"plugin.yml").write_text(json.dumps(dict(id=ident,name=ident,version="1",
-            platform="windows",mode="resident",abi=1,entry="view.dll",actions={})))
+    file=root/'data/plugin.yml';doc=json.loads(file.read_bytes())
+    for directory in ('office/shared','tools/shared','tools/inner/photos'):
+        parent=doc
+        for name in directory.split('/'):
+            node=next((c for c in parent['children'] if c['id']==name),None)
+            if not node:
+                node=dict(id=name,name=name,children=[]);parent['children'].append(node)
+            parent=node
+        parent['children'].append(dict(id='leaf',name='leaf',version='1',platform='windows',mode='resident',abi=1,entry='view.dll',actions={}))
+    file.write_text(json.dumps(doc))
     click(20)
     wait(lambda:tree(5)==10)
     office = tree(10,1,tree(10))
@@ -250,7 +251,7 @@ def groups(root):
         select(node)
         wait(lambda:text(14)==label)
         assert not u.IsWindowVisible(child(100))
-    for group,ident in ((shared_a,"sample.a"),(shared_b,"sample.b"),(photos,"sample.c")):
+    for group,ident in ((shared_a,"office.shared.leaf"),(shared_b,"tools.shared.leaf"),(photos,"tools.inner.photos.leaf")):
         select(tree(10,4,group))
         wait(lambda:text(14)==ident)
     select(office)
@@ -267,11 +268,12 @@ def exercise(src, root):
     global main
     for name in ("plughelm.exe","plughelm-runtime.exe"):
         shutil.copy2(src/name, root)
-    app=root/"plugins"/"renamed"/"app"
+    app=root/"plugins"/"renamed"
     app.mkdir(parents=True)
     manifest=Path(__file__).resolve().parents[1]/"plugin.yml"
     spec=yaml.safe_load(manifest.read_bytes())
-    shutil.copy2(manifest,app)
+    (root/'data').mkdir();spec['path']='renamed'
+    file=root/'data/plugin.yml';file.write_text(json.dumps(dict(children=[spec])))
     shutil.copy2(src/spec["entry"],app)
     with sp.Popen([root/"plughelm.exe", "--stdio"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         assert json.loads(request(proc,1,1))[0]["status"]=="ready"
@@ -294,7 +296,7 @@ def exercise(src, root):
         print("PASS hide, reopen, shutdown and window destruction")
         time.sleep(.5)
     del spec["actions"]["settings"]
-    (app/"plugin.yml").write_text(json.dumps(spec), encoding="utf8")
+    doc=json.loads(file.read_bytes());doc['children'][0]=spec;file.write_text(json.dumps(doc))
     with sp.Popen([root/"plughelm.exe", "--stdio"],stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         runtime=int(request(proc,1,2))
         request(proc,2,5,spec["id"]+"/show")

@@ -106,13 +106,15 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
 """)
     binary=root/("module"+ext)
     sp.run([os.environ.get("CC","gcc" if win else "cc"),"-shared","-fPIC",source,"-o",binary],check=True)
+    spec=root/'data/plugin.yml';spec.parent.mkdir(); groups=[]
+    def save():spec.write_text(json.dumps(dict(children=groups)))
     def add(app,directory,actions,**manifest):
-        folder=root/"plugins"/directory/"app"
+        parent,local=app.split('.')
+        folder=root/'plugins'/parent/directory
         folder.mkdir(parents=True)
         shutil.copy2(binary,folder)
-        file=folder/"plugin.yml"
-        file.write_text(json.dumps(dict(id=app, name=app,version="1",mode="resident",
-            platform="windows" if win else "linux",abi=1,entry=binary.name,actions=actions,**manifest)))
+        child=dict(id=local,path=directory,name=app,version='1',mode='resident',platform='windows' if win else 'linux',abi=1,entry=binary.name,actions=actions,**manifest)
+        groups.append(dict(id=parent,name=parent,children=[child]));save()
     cap="sample.render.v1"
     queries=["sample.info.v1","sample.bad.v1"]
     add("fixture.client","opaque",{k:k for k in ("invoke","canread","direct","cycle","codes","query")},context=True)
@@ -130,24 +132,19 @@ int32_t plughelm_v1(uint32_t op,const uint8_t *s,size_t n){
             call(p,5,5,"fixture.client/canread",providers>0)
             call(p,6,5,"fixture.client/direct",providers>0)
             if providers==1:
-                folder=root/'plugins/folder-one/app'
-                spec=folder/'plugin.yml'
                 original=spec.read_bytes()
                 for n, state in enumerate(('restart','duplicate','missing'), 1):
-                    if state=='restart':
-                        spec.write_text(json.dumps(dict(json.loads(original), version='2')))
-                    elif state=='duplicate':
-                        shutil.copytree(folder, root/'plugins/copy/app')
-                    else:
-                        spec.unlink()
+                    temp=json.loads(original); children=temp['children'][1]['children']
+                    if state=='restart':children[0]['version']='2'
+                    elif state=='duplicate':children.append(dict(children[0],path='copy'))
+                    else: temp['children'].pop()
+                    spec.write_text(json.dumps(temp))
                     seq=7*n
                     rows=json.loads(call(p,seq,1))
                     statuses=[a['status'] for a in rows if a['id']=='one.renderer']
                     assert statuses=={'restart':['restart'],'duplicate':['duplicate']*2,'missing':[]}[state]
                     for i,route in enumerate(('one.renderer/mark','@sample.render.v1','fixture.client/query'),1):
                         call(p,seq+i,5,route,False)
-                    if state=='duplicate':
-                        shutil.rmtree(root/'plugins/copy')
                     spec.write_bytes(original)
                     assert any(a['id']=='one.renderer' and a['status']=='ready' for a in json.loads(call(p,seq+4,1)))
                     call(p,seq+5,5,'fixture.client/query')

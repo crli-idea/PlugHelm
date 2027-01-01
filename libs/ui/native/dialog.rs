@@ -137,6 +137,22 @@ impl Dialog {
         }
     }
 }
+impl window_thread::Controls {
+    /// 按声明顺序初始化空页签，文本仅在同步消息期间借用。
+    pub fn tabs(&self, id: i32, labels: &[&str]) {
+        for (i, label) in labels.iter().enumerate() {
+            let mut name = wide(label);
+            let mut item = TCITEMW {
+                mask: TCIF_TEXT,
+                pszText: name.as_mut_ptr(),
+                ..Default::default()
+            };
+            unsafe {
+                SendDlgItemMessageW(self.0, id, TCM_INSERTITEMW, i, &raw mut item as isize);
+            }
+        }
+    }
+}
 impl Drop for Dialog {
     /// 在样式上下文释放前销毁所属窗口。
     fn drop(&mut self) {

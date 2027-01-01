@@ -159,6 +159,7 @@ fn session_info() -> Reply {
         .ok_or("unavailable")?;
     let info = serde_json::json!({
         "manager": manager,
+        "executable": std::env::var("PH_MANAGER_EXE").map_err(|_|"unavailable")?,
         "runtime": std::process::id(),
         "standalone": standalone(),
         "lease": super::LEASE,

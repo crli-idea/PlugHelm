@@ -1,5 +1,5 @@
 # 官方 App
 
-control 和 launcher 是独立构建的官方 App，仅依赖公开协议和自己选择的库。移除其中一个不会改变 Core 的编译或启动。
+control、launcher 和 [update](update/README.md) 是独立构建的官方 App，仅依赖公开协议和自己选择的库。移除其中一个不会改变 Core 的编译或启动。
 
-运行目录包含 Manager、Runtime、plugins/ 分组以及每个 App 的 plugin.yml 和入口库。不需要额外校验表或平台权限配置。每个 App 的业务配置、数据和日志留在自己的插件目录。
+运行目录包含 Manager、Runtime、程序树 plugins/ 与唯一的本地清单 data/plugin.yml。不需要额外校验表或平台权限配置。每个 App 的业务配置、数据和日志留在各自的 data/ 子目录。

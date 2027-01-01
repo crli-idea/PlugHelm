@@ -1,3 +1,4 @@
+use plughelm_tree::Node;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -6,7 +7,6 @@ use std::{
 };
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Manifest {
     id: String,
     name: String,
@@ -45,6 +45,8 @@ pub struct Package {
     #[serde(skip)]
     pub entry: Option<PathBuf>,
     #[serde(skip)]
+    pub data: PathBuf,
+    #[serde(skip)]
     stamp: Option<(u64, std::time::SystemTime)>,
 }
 
@@ -78,15 +80,6 @@ fn file(dir: &Path, name: &str) -> Option<PathBuf> {
     (real.parent()? == dir).then_some(real)
 }
 
-/// 读取目录内不超过 64 KiB 的小文件。
-fn small_file(dir: &Path, name: &str) -> Option<Vec<u8>> {
-    let path = file(dir, name)?;
-    if path.metadata().ok()?.len() > 65536 {
-        return None;
-    }
-    fs::read(path).ok()
-}
-
 impl Package {
     /// 标记包不可用，同时撤销入口和对外声明。
     fn inactive(&mut self, status: &'static str) {
@@ -100,14 +93,9 @@ impl Package {
 
     /// 加载前重新检查磁盘上的包，拒绝发现后已变化的版本。
     pub fn verify_for_load(&self) -> Result<(), &'static str> {
-        let dir = self
-            .entry
-            .as_deref()
-            .and_then(Path::parent)
-            .ok_or("missing")?;
-        let mut current = Self::default();
-        current.inspect(dir).ok_or("missing")?;
-        if same_revision(self, &current) {
+        let packages = discover_packages(&root().map_err(|_| "catalog_io")?)?;
+        let current = packages.iter().find(|p| p.id == self.id).ok_or("missing")?;
+        if same_revision(self, current) {
             Ok(())
         } else {
             Err("missing")
@@ -115,11 +103,9 @@ impl Package {
     }
 
     /// 解析清单并核对入口及声明，不执行模块代码。
-    fn inspect(&mut self, dir: &Path) -> Option<()> {
-        let bytes = small_file(dir, "plugin.yml")?;
-        let m: Manifest = serde_yaml_ng::from_slice(&bytes).ok()?;
-        if !m.id.contains('.')
-            || !key(&m.id)
+    fn inspect(&mut self, node: &Node, dir: &Path) -> Option<()> {
+        let m: Manifest = serde_json::from_value(serde_json::to_value(node).ok()?).ok()?;
+        if !key(&m.id)
             || m.abi != 1
             || m.mode != "resident"
             || m.name.trim().is_empty()
@@ -148,7 +134,7 @@ impl Package {
             return None;
         }
         self.version = m.version;
-        self.id = m.id;
+
         self.name = m.name;
         if m.platform != env::consts::OS {
             self.status = "unsupported";
@@ -177,6 +163,7 @@ fn same_revision(left: &Package, right: &Package) -> bool {
     left.id == right.id
         && left.name == right.name
         && left.version == right.version
+        && left.data == right.data
         && left.entry == right.entry
         && left.stamp == right.stamp
         && left.provides == right.provides
@@ -186,80 +173,92 @@ fn same_revision(left: &Package, right: &Package) -> bool {
         && left.actions == right.actions
 }
 
-/// 只递归进入带分组标记的目录，限制嵌套深度并记录分组路径。
-fn discover(
-    parent: &Path,
-    groups: &mut Vec<(String, String)>,
-    out: &mut Vec<Package>,
-) -> std::io::Result<()> {
-    for item in fs::read_dir(parent)? {
-        let item = item?;
-        let path = item.path();
-        if !item.file_type()?.is_dir() || path.canonicalize().as_ref().ok() != Some(&path) {
-            continue;
-        }
-        let marker = file(&path, "group.yml");
-        let group = marker.is_some();
-        let app = path.join("app");
-        if let Some(marker) = marker
-            && !app.exists()
-            && groups.len() < 16
-        {
-            let key = item.file_name().to_string_lossy().into_owned();
-            let label = fs::metadata(&marker)
-                .ok()
-                .filter(|m| m.len() <= 65536)
-                .and_then(|_| fs::read(marker).ok())
-                .and_then(|buf| serde_yaml_ng::from_slice::<serde_yaml_ng::Value>(&buf).ok())
-                .and_then(|doc| doc["name"].as_str().map(str::to_owned))
-                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
-                .unwrap_or_else(|| key.clone());
-            groups.push((key, label));
-            discover(&path, groups, out)?;
-            groups.pop();
-            continue;
-        }
-        // An uninstalled package may still have a private configuration and data.
-        if !group && !app.exists() {
-            continue;
-        }
-        let mut package = Package {
-            id: format!("?{}", item.file_name().to_string_lossy()),
-            name: item.file_name().to_string_lossy().into_owned(),
-            status: "invalid",
-            folder: item.file_name().to_string_lossy().into_owned(),
-            groups: groups.clone(),
-            ..Default::default()
-        };
-        if !group && app.canonicalize().as_ref().ok() == Some(&app) {
-            package.inspect(&app);
-        }
-        out.push(package);
+/// 读取唯一的本地树；空目录可独立运行，损坏的清单不能被当成空树。
+pub fn read_tree(root: &Path) -> Result<String, &'static str> {
+    let dir = root.join("data");
+    let file = dir.join("plugin.yml");
+    if !file.try_exists().map_err(|_| "catalog_io")? {
+        return Ok(String::new());
     }
-    Ok(())
+    if dir.canonicalize().ok() != Some(dir)
+        || file.canonicalize().ok().as_ref() != Some(&file)
+        || file.metadata().map_err(|_| "catalog_io")?.len() > 4_194_304
+    {
+        return Err("catalog_io");
+    }
+    fs::read_to_string(file).map_err(|_| "catalog_io")
 }
 
-/// 枚举安装根目录中的包，并标出标识重复的项。
-pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
-    let root = root.canonicalize().map_err(|_| "catalog_io")?;
-    let plugins = root.join("plugins");
-    if !plugins.try_exists().map_err(|_| "catalog_io")? {
-        return Ok(vec![]);
+/// 仅沿清单列出的分支查找；数据目录与程序目录使用同一相对路径。
+fn discover(
+    root: &Path,
+    parent: &Node,
+    prefix: &str,
+    groups: &mut Vec<(String, String)>,
+    out: &mut Vec<Package>,
+) {
+    let conflicts = parent.conflicts();
+    for node in &parent.children {
+        let id = node.key(prefix);
+        let mut pkg = Package {
+            id: id.clone(),
+            name: node.name.clone(),
+            version: node.version.clone(),
+            folder: node.folder().into(),
+            groups: groups.clone(),
+            status: "invalid",
+            ..Default::default()
+        };
+        if conflicts.contains(node.id.as_str()) {
+            pkg.status = "duplicate";
+            out.push(pkg);
+            continue;
+        }
+        if !node.valid() || groups.len() >= 16 {
+            out.push(pkg);
+            continue;
+        }
+        let rel = groups
+            .iter()
+            .map(|g| &g.0)
+            .collect::<PathBuf>()
+            .join(node.folder());
+        let program = root.join("plugins").join(&rel);
+        pkg.data = root.join("data").join(&rel);
+        if !node.children.is_empty() {
+            groups.push((node.folder().into(), node.name.clone()));
+            discover(root, node, &id, groups, out);
+            groups.pop();
+            if !node.fields.contains_key("entry") {
+                continue;
+            }
+        }
+        if !program.exists() || program.canonicalize().ok().as_ref() == Some(&program) {
+            pkg.inspect(node, &program);
+        }
+        out.push(pkg);
     }
-    if plugins.canonicalize().ok().as_ref() != Some(&plugins) {
+}
+
+/// 解析同一份快照，生成稳定的完整标识和可用状态。
+pub fn parse(root: &Path, source: &str) -> Result<Vec<Package>, &'static str> {
+    let tree: Node = serde_yaml_ng::from_str(source).map_err(|_| "catalog_io")?;
+    if !tree.id.is_empty() || tree.fields.contains_key("entry") {
         return Err("catalog_io");
     }
     let mut result = vec![];
-    discover(&plugins, &mut vec![], &mut result).map_err(|_| "catalog_io")?;
+    discover(root, &tree, "", &mut vec![], &mut result);
     result.sort_by(|a, b| a.id.cmp(&b.id));
-    for same in result.chunk_by_mut(|a, b| a.id == b.id) {
-        if same.len() > 1 {
-            for app in same {
-                app.inactive("duplicate");
-            }
-        }
-    }
     Ok(result)
+}
+
+/// 从平台本地树读取所选实例，未声明的文件不参与发现。
+pub fn discover_packages(root: &Path) -> Result<Vec<Package>, &'static str> {
+    let text = read_tree(root)?;
+    if text.is_empty() {
+        return Ok(vec![]);
+    }
+    parse(root, &text)
 }
 
 /// 合并磁盘清单与实时状态，列举操作本身不改变实例。

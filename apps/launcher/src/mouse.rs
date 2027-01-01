@@ -31,7 +31,7 @@ impl Mouse {
     /// 载入鼠标配置并确定该窗口的私有缩放文件。
     pub fn load(path: PathBuf) -> io::Result<Self> {
         Ok(Self {
-            dpi_file: path.with_file_name("data").join("window-dpi"),
+            dpi_file: path.with_file_name("window-dpi"),
             config: Config::load(path)?,
             clicks: Default::default(),
             dialog: null_mut(),

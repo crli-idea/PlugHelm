@@ -73,10 +73,9 @@ def exercise(folder):
         bad = sp.run([manager, "--stdio"], input=malformed, capture_output=True, timeout=3)
         assert bad.returncode != 0
         assert len(bad.stdout) == (14 if malformed == request(LIST) * 2 else 0)
-    package = apps / "example.task" / "app"
-    package.mkdir(parents=True)
-    (package / "plugin.yml").write_text("id: example.task\n")
     import json
+    (folder/'data').mkdir()
+    (folder/'data/plugin.yml').write_text(json.dumps(dict(children=[dict(id='example',name='Example')])))
     reply = session(manager, LIST)[1][0]
     assert reply[0] == OK and json.loads(reply[1])[0]["status"] == "invalid"
     print("PASS missing/empty catalog, probe, disconnect, frame errors, unrecognized package")

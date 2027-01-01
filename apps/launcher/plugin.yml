@@ -1,8 +1,7 @@
-id: plughelm.tray
+id: tray
 name: 托盘入口
-version: "0.4.3"
-metadata:
-  distribution.source: github:crli-idea/PlugHelm
+version: "0.5.0"
+asset: plughelm.tray.zip
 platform: windows
 mode: resident
 abi: 1
@@ -10,4 +9,4 @@ entry: plughelm_tray.dll
 context: true
 queries: [ui.dpi.v1]
 actions:
-  settings: 托盘鼠标设置
+    settings: 托盘鼠标设置

@@ -124,3 +124,5 @@ cargo clippy --frozen --all-targets --all-features -- -D warnings
 ## 多个独立窗口共用生成代码
 
 可编辑下拉框 EditableCombo、单选报表 Report 和位图 Bitmap 分别生成 Windows 原生控件。资源的控件 ID 和业务消息由使用方定义。生成多个布局时可加 --shared-adapter <相对输出文件.rs>，同一组布局须选用相同的 DPI 模式。每个窗口只保留布局表，公共缩放适配器只输出一次。和默认自包含模式一样，使用方保留生成文件即可独立构建。使用同一组参数加 --check 校验。开发工具不会给 Runtime 增加依赖。用 cargo test --manifest-path libs/ui/Cargo.toml --all-features 验证生成语义。
+
+在空页签控件上调用 Controls(hwnd).tabs(id, &["第一页", "第二页"]) 初始化标题，当前页和业务处理由调用方保存。分别用 control 和 update 的窗口测试验证。

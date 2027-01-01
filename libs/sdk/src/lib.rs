@@ -1,4 +1,11 @@
 //! Optional v1 client. No global binding, App identity, OS or Core dependency.
+/// 解析启动载荷。两条绝对路径分别属于本实例的数据树和程序树。
+pub fn paths(payload: &str) -> Option<(&std::path::Path, &std::path::Path)> {
+    let (data, program) = payload.split_once('\0')?;
+    let paths = (std::path::Path::new(data), std::path::Path::new(program));
+    (paths.0.is_absolute() && paths.1.is_absolute() && !program.contains('\0')).then_some(paths)
+}
+
 pub const LIST: u8 = 1;
 pub const PROBE: u8 = 2;
 pub const EXIT: u8 = 4;

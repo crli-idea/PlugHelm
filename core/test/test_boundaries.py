@@ -121,6 +121,14 @@ class Architecture(unittest.TestCase):
         self.write("core/Cargo.toml", '[build-dependencies]\nkit = { path = "../libs/kit" }')
         self.check("outside core/")
 
+    def test_only_public_contract_can_be_shared(self):
+        self.write('core/contract/Cargo.toml','[package]'+chr(10)+'name="plughelm-tree"')
+        self.write('apps/example/Cargo.toml','[dependencies]'+chr(10)+'plughelm-tree={path="../../core/contract"}')
+        self.check()
+        self.write('core/Cargo.toml','[package]'+chr(10)+'name="plughelm-core"')
+        self.write('apps/example/Cargo.toml','[dependencies]'+chr(10)+'plughelm-core={path="../../core"}')
+        self.check('Forbidden dependency')
+
     def test_indirect_ui_dependency(self):
         self.write("apps/example/logic/Cargo.toml", '[dependencies]\nbridge={path="../../../libs/bridge"}')
         self.write("libs/bridge/Cargo.toml", '[dependencies]\nlayout={path="../ui"}')

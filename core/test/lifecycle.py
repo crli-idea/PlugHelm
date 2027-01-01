@@ -92,15 +92,18 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
 """)
     lib=root/("sample"+ext)
     sp.run([os.environ.get("CC","gcc" if win else "cc"),"-shared","-fPIC",source,"-o",lib],check=True)
+    children=[]
     for name in ("owner","target","other"):
-        folder=root/"plugins"/name/"app"
+        folder=root/"plugins"/"sample"/name
         folder.mkdir(parents=True)
         shutil.copy2(lib,folder)
         identity="sample."+name
         commands=["start","stop","sync","sample.missing","sample.owner"] if name=="owner" else ["ping","fail","slow","guard","nested"]
         body=json.dumps(dict(id=identity,name=identity,platform="windows" if win else "linux",version="1",
                              abi=1,mode="resident",entry=lib.name,actions={k:k for k in commands},context=True)).encode()
-        (folder/"plugin.yml").write_bytes(body)
+        children.append(dict(json.loads(body),id=name))
+    (root/'data').mkdir()
+    (root/'data/plugin.yml').write_text(json.dumps(dict(children=[dict(id='sample',name='Sample',children=children)])))
     def run(p,case):
         seq=iter(range(1,100))
         def rpc(op,data="",ok=True):
@@ -142,7 +145,7 @@ API int plughelm_v1(unsigned code,const unsigned char *p,size_t size) {
         command("stop",0)
         rpc(5,"sample.target/ping",False)
         rpc(5,"sample.other/ping")
-        target=root/"plugins/target/app"/lib.name
+        target=root/"plugins/sample/target"/lib.name
         target.unlink()
         command("start",-4)
         shutil.copyfile(lib,target)

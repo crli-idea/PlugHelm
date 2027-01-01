@@ -83,14 +83,18 @@ def dependency_errors(manifests):
                 continue
             seen.add(here)
             for name, path in graph[here]:
-                if core and name in {"reqwest", "ureq", "hyper", "tauri", "winit", "dialog-layout"}:
+                if (core or root==ROOT/"core/contract") and name in {"reqwest", "ureq", "hyper", "tauri", "winit", "dialog-layout"}:
                     yield f"Core cannot depend on network/UI crate {name}"
                 if path is None:
                     if headless and name in {"windows-sys", "dialog-layout", "winit", "tauri"}:
                         yield f"business depends on UI: {here} -> {name}"
                     continue
                 dest = (here / path).resolve()
-                if core and not dest.is_relative_to(ROOT / "core"):
+                if root == ROOT/'core/contract':
+                    yield f"Public tree must not import implementation: {name}"
+                elif parts[0]=='apps' and dest == ROOT/'core/contract' and name=='plughelm-tree' and dest in graph:
+                    pending.append((*chain, dest))
+                elif core and not dest.is_relative_to(ROOT / "core"):
                     yield f"Core dependency outside core/: {name}"
                 elif dest not in graph:
                     yield f"Untracked local dependency: {here} -> {dest}"
@@ -123,6 +127,11 @@ def main():
         keys = dict(re.findall(r"^(id|entry):\s*([a-z0-9._-]+)\s*$", manifest.read_text("utf8"), re.M))
         if set(keys) != {"id", "entry"}:
             raise SystemExit(f"Cannot check package identity: {manifest}")
+        # Match complete route identities, not common local names such as control.
+        if '.' not in keys['id'] and (ROOT/'plugin.yml').is_file():
+            parent = re.search(r'(?m)^id: ([a-z0-9_-]+)', (ROOT/'plugin.yml').read_text('utf8'))
+            if parent:
+                keys['id'] = parent[1]+'.'+keys['id']
         packages[manifest.parent] = keys
     errors, manifests = [], []
     for directory in (core, *apps.glob("*"), *libraries.glob("*")):
@@ -136,7 +145,7 @@ def main():
                       r"(?i)windows[-_]sys|托盘|壁纸|截图|网络盘",
                       r"(?i)\.revisions|\brevise\b|\brollback\b|installed-|outbox|platform\.json|helper_sha256|update\.exe"]
         else:
-            rules += [r'(?i)plughelm(?:-runtime)?\.exe|[.][.]/(?:[.][.]/)?(?:core|plugins)/',
+            rules += [r'(?i)plughelm(?:-runtime)?\.exe|[.][.]/(?:[.][.]/)?(?:core/(?!contract["])|plugins/)',
                       r'(?i)Library::new\(|LoadLibrary[AW]?\(']
         if directory.parent == libraries:
             rules += [r"(?i)(?:apps|plugins|core)/[\w-]+|management\.open\.v|plughelm[_-]protocol"]
