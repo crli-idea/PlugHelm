@@ -23,6 +23,14 @@ jobs:
             -   uses: actions/checkout@v6
                 with:
                     persist-credentials: false
+            -   name: Cache Cargo downloads and Linux target
+                uses: actions/cache@v4
+                with:
+                    path: |
+                        /opt/cargo/registry
+                        /opt/cargo/git
+                        /tmp/plughelm-target
+                    key: linux-core-cargo-${{ hashFiles('core/Cargo.lock') }}
             -   uses: astral-sh/setup-uv@v7
                 with:
                     enable-cache: false

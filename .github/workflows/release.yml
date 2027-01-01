@@ -24,6 +24,14 @@ jobs:
                     if ($plan.version -ne $version) { throw "Tag $version does not match release/plan.json $($plan.version)" }
                     "VERSION=$version" >> $env:GITHUB_ENV
                     python -m pip install --disable-pip-version-check pyyaml
+            -   name: Cache Cargo downloads and Windows target
+                uses: actions/cache@v4
+                with:
+                    path: |
+                        ~\.cargo\registry
+                        ~\.cargo\git
+                        target
+                    key: windows-release-cargo-${{ hashFiles('**/Cargo.lock') }}
             -   name: Verify release on Windows and build
                 run: |
                     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
@@ -79,8 +87,16 @@ jobs:
                     persist-credentials: false
             -   name: Install Rust
                 uses: dtolnay/rust-toolchain@stable
+            -   name: Cache Cargo downloads and Linux target
+                uses: actions/cache@v4
+                with:
+                    path: |
+                        ~/.cargo/registry
+                        ~/.cargo/git
+                        target-linux
+                    key: linux-release-cargo-${{ hashFiles('core/Cargo.lock') }}
             -   name: Install PyYAML
-                run: python3 -m pip install --user --disable-pip-version-check pyyaml
+                run: python3 -m pip install --user --break-system-packages --disable-pip-version-check pyyaml
             -   name: Download Release manifest
                 env:
                     GH_TOKEN: ${{ github.token }}

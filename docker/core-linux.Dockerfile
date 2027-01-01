@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 FROM ubuntu:22.04 AS build
 
 RUN apt-get update \
@@ -11,7 +12,10 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 ENV CARGO_TARGET_DIR=/tmp/target
 WORKDIR /src
 COPY core ./core
-RUN cargo build --release --locked --manifest-path core/Cargo.toml
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    --mount=type=cache,target=/tmp/target \
+    cargo build --release --locked --manifest-path core/Cargo.toml
 
 FROM ubuntu:22.04
 COPY --from=build /tmp/target/release/plughelm /usr/local/bin/plughelm
