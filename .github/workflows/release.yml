@@ -122,4 +122,9 @@ jobs:
             -   name: Upload Linux Core package and manifest
                 env:
                     GH_TOKEN: ${{ github.token }}
-                run: gh release upload "$GITHUB_REF_NAME" target/release/PlugHelm-Core-linux-x86_64.zip target/release/plugin.yml --clobber --repo "$GITHUB_REPOSITORY"
+                run: |
+                    find target/release -type f -maxdepth 3 -print
+                    zip=$(find target/release -type f -name 'PlugHelm-Core-linux-x86_64.zip' -print -quit)
+                    manifest=$(find target/release -type f -name 'plugin.yml' -print -quit)
+                    test -n "$zip" && test -n "$manifest"
+                    gh release upload "$GITHUB_REF_NAME" "$zip" "$manifest" --clobber --repo "$GITHUB_REPOSITORY"
