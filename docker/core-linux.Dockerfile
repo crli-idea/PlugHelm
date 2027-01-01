@@ -14,7 +14,6 @@ WORKDIR /src
 COPY core ./core
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    --mount=type=cache,target=/tmp/target \
     cargo build --release --locked --manifest-path core/Cargo.toml
 
 FROM ubuntu:22.04
