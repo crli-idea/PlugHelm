@@ -96,7 +96,7 @@ jobs:
                         target-linux
                     key: linux-release-cargo-${{ hashFiles('core/Cargo.lock') }}
             -   name: Install PyYAML
-                run: python3 -m pip install --user --break-system-packages --disable-pip-version-check pyyaml
+                run: python3 -m pip install --break-system-packages --disable-pip-version-check pyyaml
             -   name: Download Release manifest
                 env:
                     GH_TOKEN: ${{ github.token }}
