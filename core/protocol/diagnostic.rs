@@ -68,7 +68,9 @@ mod tests {
         write(&root, "manager", "disconnected", "pipe\tclosed");
         let text = fs::read_to_string(root.join("data/logs/plughelm.log")).unwrap();
         assert_eq!(text.lines().count(), 2);
-        assert!(text.contains("component=runtime event=start_failed detail=id=a reason=load_failed"));
+        assert!(
+            text.contains("component=runtime event=start_failed detail=id=a reason=load_failed")
+        );
         assert!(text.contains("component=manager event=disconnected detail=pipe closed"));
         let _ = fs::remove_dir_all(root);
     }

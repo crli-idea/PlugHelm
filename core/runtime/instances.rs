@@ -100,7 +100,11 @@ pub fn start(pkg: &Package) -> Reply {
     };
     diagnostic::record(
         "runtime",
-        if result.is_ok() { "plugin_started" } else { "plugin_start_failed" },
+        if result.is_ok() {
+            "plugin_started"
+        } else {
+            "plugin_start_failed"
+        },
         format!("id={} error={:?}", pkg.id, result.as_ref().err()),
     );
     LIVE.lock().unwrap().get_mut(&pkg.id).unwrap().1 = state;
@@ -132,7 +136,11 @@ pub(super) fn stop(id: &str) -> Reply {
     };
     diagnostic::record(
         "runtime",
-        if result.is_ok() { "plugin_stopped" } else { "plugin_stop_failed" },
+        if result.is_ok() {
+            "plugin_stopped"
+        } else {
+            "plugin_stop_failed"
+        },
         format!("id={id} error={:?}", result.as_ref().err()),
     );
     LIVE.lock().unwrap().get_mut(id).unwrap().1 = state;

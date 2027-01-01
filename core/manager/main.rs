@@ -5,8 +5,7 @@ mod probe;
 use plughelm_protocol::{
     ACTION, EXIT, LIST, PROBE, Reply, START, WAIT,
     catalog::{self, Package},
-    diagnostic,
-    serve,
+    diagnostic, serve,
 };
 use probe::Runtime;
 use std::{io, path::Path};

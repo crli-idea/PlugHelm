@@ -108,7 +108,11 @@ impl Runtime {
     /// 限制往返等待时间；超时后断开连接，防止迟到的回复串入下一次请求。
     fn exchange(&mut self, op: u8, payload: &str, timeout: Duration) -> Reply {
         let Some(pipe) = self.sender.as_ref() else {
-            diagnostic::record("manager", "runtime_disconnected", format!("op={op} sender_missing"));
+            diagnostic::record(
+                "manager",
+                "runtime_disconnected",
+                format!("op={op} sender_missing"),
+            );
             return Err("runtime_unavailable");
         };
         if pipe.try_send((op, payload.into())).is_err() {

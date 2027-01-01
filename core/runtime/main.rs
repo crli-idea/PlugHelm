@@ -3,7 +3,9 @@
 mod instances;
 mod router;
 use libloading::Library;
-use plughelm_protocol::{ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, diagnostic, serve};
+use plughelm_protocol::{
+    ACTION, EXIT, HELLO, LIST, Reply, START, WAIT, catalog, diagnostic, serve,
+};
 use std::{
     fs::{File, TryLockError},
     io,
