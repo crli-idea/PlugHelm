@@ -97,12 +97,7 @@ fn real_session_install_revert_and_remove() -> Result<()> {
     let bad = zip("demo.dll", b"not a module");
     let server = TcpListener::bind("127.0.0.1:0")?;
     let base = format!("http://{}", server.local_addr()?);
-    let releases = BTreeMap::from([(
-        "example/demo".to_owned(),
-        repository::Release {
-            assets: BTreeMap::from([("one.zip".to_owned(), format!("{base}/one.zip"))]),
-        },
-    )]);
+    let releases = BTreeMap::from([("example/demo".to_owned(), base)]);
     let mut original = String::new();
     for (i, (mode, bytes)) in [
         (Mode::Install, &good),
@@ -188,26 +183,7 @@ fn pinned_release_recursion_and_custom_parent_path() -> Result<()> {
     let repo = "example/app".to_string();
     catalog.releases.insert(
         repo.clone(),
-        repository::Release {
-            assets: BTreeMap::from([
-                (
-                    "plugin.yml".to_owned(),
-                    format!("http://{}/plugin.yml", server.local_addr()?),
-                ),
-                (
-                    "view.plugin.yml".to_owned(),
-                    format!("http://{}/view.plugin.yml", server.local_addr()?),
-                ),
-                (
-                    "view.zip".to_owned(),
-                    format!("http://{}/view.zip", server.local_addr()?),
-                ),
-                (
-                    "pc.zip".to_owned(),
-                    format!("http://{}/pc.zip", server.local_addr()?),
-                ),
-            ]),
-        },
+        format!("http://{}", server.local_addr()?),
     );
     let worker = std::thread::spawn(move || {
         for (path, bytes) in [

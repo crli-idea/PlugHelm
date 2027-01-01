@@ -21,42 +21,9 @@ pub fn source(input: &str) -> Result<String> {
     Ok(repo.to_ascii_lowercase())
 }
 
-/// The assets attached to one GitHub Release. URLs come from the Release API, never from a guessed path.
-#[derive(Clone, Default)]
-pub struct Release {
-    pub assets: BTreeMap<String, String>,
-}
-
-/// Read the latest GitHub Release asset list without inspecting source files or release history.
-fn latest(repo: &str) -> Result<Release> {
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let bytes = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()?
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "PlugHelm-Updater")
-        .send()?
-        .error_for_status()?
-        .bytes()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let assets = value["assets"]
-        .as_array()
-        .context("latest Release has no asset list")?
-        .iter()
-        .map(|asset| {
-            let name = asset["name"]
-                .as_str()
-                .context("Release asset has no name")?;
-            let url = asset["browser_download_url"]
-                .as_str()
-                .context("Release asset has no download URL")?;
-            ensure!(component(name) && !url.is_empty(), "invalid Release asset");
-            Ok((name.to_owned(), url.to_owned()))
-        })
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    ensure!(!assets.is_empty(), "latest Release has no assets");
-    Ok(Release { assets })
+/// Build the official latest-Release asset root for one public GitHub repository.
+pub fn asset_root(repo: &str) -> String {
+    format!("https://github.com/{repo}/releases/latest/download")
 }
 
 /// Bound downloads even when the server does not declare a size.
@@ -76,38 +43,23 @@ pub fn fetch(url: &str, limit: u64) -> Result<Vec<u8>> {
 
 #[derive(Default)]
 pub struct Catalog {
-    pub releases: BTreeMap<String, Release>,
+    /// Repository to latest-Release download root. Tests may inject a local HTTP root.
+    pub releases: BTreeMap<String, String>,
     documents: BTreeMap<String, Node>,
 }
 impl Catalog {
-    /// Load one repository's latest Release once for the current catalog lookup.
-    fn ensure_release(&mut self, repo: &str) -> Result<()> {
-        if !self.releases.contains_key(repo) {
-            self.releases.insert(repo.to_owned(), latest(repo)?);
-        }
-        Ok(())
+    /// Register one repository's fixed latest-Release download root once.
+    fn ensure_release(&mut self, repo: &str) {
+        self.releases
+            .entry(repo.to_owned())
+            .or_insert_with(|| asset_root(repo));
     }
 
-    /// Resolve independent origins concurrently in small batches, keeping the tag fixed per repository.
+    /// Resolve each repository's root manifest without querying GitHub's REST API.
     pub fn load(&mut self, repos: &[String]) -> Result<Node> {
-        for batch in repos.chunks(4) {
-            std::thread::scope(|s| -> Result<()> {
-                let workers: Vec<_> = batch
-                    .iter()
-                    .filter(|r| !self.releases.contains_key(*r))
-                    .map(|r| (r, s.spawn(move || latest(r))))
-                    .collect();
-                for (repo, worker) in workers {
-                    self.releases.insert(
-                        repo.clone(),
-                        worker.join().map_err(|_| anyhow::anyhow!("查询中断"))??,
-                    );
-                }
-                Ok(())
-            })?;
-        }
         let mut tree = Node::default();
         for repo in repos {
+            self.ensure_release(repo);
             let mut doc = self.read(repo, "plugin.yml")?;
             ensure!(
                 doc.text("platform").is_empty() || doc.text("platform") == std::env::consts::OS,
@@ -143,20 +95,17 @@ impl Catalog {
             component(file) && file.ends_with("plugin.yml"),
             "无效清单名"
         );
-        self.ensure_release(repo)?;
-        let release = self
+        self.ensure_release(repo);
+        let base = self
             .releases
             .get(repo)
-            .context("latest Release was not loaded")?;
-        let url = release
-            .assets
-            .get(file)
-            .with_context(|| format!("latest Release is missing attachment {file}"))?;
-        if let Some(doc) = self.documents.get(url) {
+            .context("latest Release root was not loaded")?;
+        let url = format!("{base}/{file}");
+        if let Some(doc) = self.documents.get(&url) {
             return Ok(doc.clone());
         }
-        let doc: Node = serde_yaml_ng::from_slice(&fetch(url, 4194304)?)?;
-        self.documents.insert(url.to_owned(), doc.clone());
+        let doc: Node = serde_yaml_ng::from_slice(&fetch(&url, 4194304)?)?;
+        self.documents.insert(url, doc.clone());
         Ok(doc)
     }
     /// Expand references and inline children in one traversal. Never infer removal from a failed lookup.
@@ -206,14 +155,7 @@ impl Catalog {
                 "无效发行包: {}",
                 node.name
             );
-            self.ensure_release(&origin)?;
-            ensure!(
-                self.releases
-                    .get(&origin)
-                    .is_some_and(|release| release.assets.contains_key(node.text("asset"))),
-                "latest Release is missing attachment {}",
-                node.text("asset")
-            );
+            self.ensure_release(&origin);
         }
         ensure!(
             !node.children.is_empty() || !node.text("entry").is_empty(),

@@ -1,6 +1,6 @@
 use crate::{
     plan::{CORE, Change, covers, paths},
-    repository::{Release, fetch},
+    repository::fetch,
 };
 use anyhow::{Context, Result, bail, ensure};
 use plughelm_sdk::{LIST, START_INSTANCE, STOP_INSTANCE, Session};
@@ -181,7 +181,7 @@ impl Job {
         next: &Node,
         changes: &[Change],
         stage: &Path,
-        urls: &BTreeMap<String, Release>,
+        urls: &BTreeMap<String, String>,
         running: &[String],
     ) -> Result<Self> {
         let root = manager.parent().context("缺少安装目录")?.to_owned();
@@ -214,14 +214,14 @@ impl Job {
             if let Some(node) = &c.node {
                 let asset = node.text("asset");
                 ensure!(component(asset) && asset.ends_with(".zip"), "文件名无效");
-                let release = urls
+                let base = urls
                     .get(&crate::repository::source(node.text("source"))?)
                     .context("unknown Release source")?;
-                let url = release
-                    .assets
-                    .get(asset)
-                    .with_context(|| format!("latest Release is missing attachment {asset}"))?;
-                unpack(&fetch(url, 256 * 1024 * 1024)?, node.text("sha256"), &dir)?;
+                unpack(
+                    &fetch(&format!("{base}/{asset}"), 256 * 1024 * 1024)?,
+                    node.text("sha256"),
+                    &dir,
+                )?;
                 if c.key == CORE {
                     for file in node.fields["files"]
                         .as_array()
