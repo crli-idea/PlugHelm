@@ -1,4 +1,4 @@
-﻿# PlugHelm · v0.7.11 · Windows x64 / Linux x86_64
+﻿# PlugHelm · v0.7.12 · Windows x64 / Linux x86_64
 
 本版本同时发布 Windows x64 Core 和 Linux x86_64 Core。更新器根据当前 `platform + arch` 选择对应的 Core 包；不匹配当前平台的插件不会启动。
 
