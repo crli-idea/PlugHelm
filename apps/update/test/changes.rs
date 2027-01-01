@@ -181,10 +181,9 @@ fn pinned_release_recursion_and_custom_parent_path() -> Result<()> {
     let server = TcpListener::bind("127.0.0.1:0")?;
     let mut catalog = repository::Catalog::default();
     let repo = "example/app".to_string();
-    catalog.releases.insert(
-        repo.clone(),
-        format!("http://{}", server.local_addr()?),
-    );
+    catalog
+        .releases
+        .insert(repo.clone(), format!("http://{}", server.local_addr()?));
     let worker = std::thread::spawn(move || {
         for (path, bytes) in [
             ("plugin.yml", encode(&manifest).into_bytes()),
