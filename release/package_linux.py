@@ -38,7 +38,8 @@ def main(version: str, manifest: Path, out: Path) -> None:
                 raise FileNotFoundError(f'Linux Core binary missing: {binary}')
             print(f'Adding {binary}', flush=True)
             archive.write(binary, name)
-    digest = hashlib.file_digest(asset.open('rb'), 'sha256').hexdigest()
+    with asset.open('rb') as stream:
+        digest = hashlib.sha256(stream.read()).hexdigest()
     doc = yaml.safe_load(manifest.read_bytes())
     core = doc.setdefault('core', {})
     packages = core.setdefault('packages', {})

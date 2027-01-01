@@ -30,7 +30,10 @@ pub fn asset_root(repo: &str) -> String {
 pub fn fetch(url: &str, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let response = ureq::get(url).timeout(Duration::from_secs(35)).call()?;
-    response.into_reader().take(limit + 1).read_to_end(&mut bytes)?;
+    response
+        .into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "下载超出限制");
     Ok(bytes)
 }
