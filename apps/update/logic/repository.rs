@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, ensure};
 use plughelm_tree::{Node, component};
-use reqwest::blocking::Client;
 use serde_json::Value;
 use std::{collections::BTreeMap, io::Read, time::Duration};
 
@@ -30,14 +29,8 @@ pub fn asset_root(repo: &str) -> String {
 /// Bound downloads even when the server does not declare a size.
 pub fn fetch(url: &str, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    Client::builder()
-        .timeout(Duration::from_secs(35))
-        .build()?
-        .get(url)
-        .send()?
-        .error_for_status()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    let response = ureq::get(url).timeout(Duration::from_secs(35)).call()?;
+    response.into_reader().take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "下载超出限制");
     Ok(bytes)
 }

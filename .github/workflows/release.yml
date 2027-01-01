@@ -76,11 +76,8 @@ jobs:
                     $assets = (Get-ChildItem target/dist -File).FullName
                     gh release create "v$env:VERSION" --verify-tag --latest --notes-file release/notes.md @assets 2>&1 | ForEach-Object { Write-Host "::notice::$_" }
                     exit $LASTEXITCODE
-    linux-core:
-        needs: release
+    linux-core-build:
         runs-on: ubuntu-22.04
-        permissions:
-            contents: write
         steps:
             -   uses: actions/checkout@v6
                 with:
@@ -99,13 +96,27 @@ jobs:
                 run: |
                     sudo apt-get update -qq
                     sudo apt-get install -y --no-install-recommends python3-yaml
-            -   name: Download Release manifest
-                env:
-                    GH_TOKEN: ${{ github.token }}
-                run: gh release download "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --pattern plugin.yml --dir target/release
             -   name: Build Linux Core package
-                run: /usr/bin/python3 release/package_linux.py "${GITHUB_REF_NAME#v}" target/release/plugin.yml
+                run: /usr/bin/python3 release/package_linux.py "${GITHUB_REF_NAME#v}" plugin.yml
+            -   name: Upload Linux Core artifact
+                uses: actions/upload-artifact@v4
+                with:
+                    name: linux-core-package
+                    path: |
+                        target/linux-dist/PlugHelm-Core-linux-x86_64.zip
+                        plugin.yml
+    linux-core-upload:
+        needs: [release, linux-core-build]
+        runs-on: ubuntu-22.04
+        permissions:
+            contents: write
+        steps:
+            -   name: Download Linux Core artifact
+                uses: actions/download-artifact@v4
+                with:
+                    name: linux-core-package
+                    path: target/release
             -   name: Upload Linux Core package and manifest
                 env:
                     GH_TOKEN: ${{ github.token }}
-                run: gh release upload "$GITHUB_REF_NAME" target/linux-dist/PlugHelm-Core-linux-x86_64.zip target/release/plugin.yml --clobber --repo "$GITHUB_REPOSITORY"
+                run: gh release upload "$GITHUB_REF_NAME" target/release/PlugHelm-Core-linux-x86_64.zip target/release/plugin.yml --clobber --repo "$GITHUB_REPOSITORY"
