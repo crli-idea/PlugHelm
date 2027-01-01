@@ -27,6 +27,7 @@ pub struct Release {
     pub assets: BTreeMap<String, String>,
 }
 
+/// Read the latest GitHub Release asset list without inspecting source files or release history.
 fn latest(repo: &str) -> Result<Release> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let bytes = Client::builder()
@@ -79,6 +80,7 @@ pub struct Catalog {
     documents: BTreeMap<String, Node>,
 }
 impl Catalog {
+    /// Load one repository's latest Release once for the current catalog lookup.
     fn ensure_release(&mut self, repo: &str) -> Result<()> {
         if !self.releases.contains_key(repo) {
             self.releases.insert(repo.to_owned(), latest(repo)?);
